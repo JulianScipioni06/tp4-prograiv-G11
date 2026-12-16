@@ -1,63 +1,85 @@
+import fs from 'fs';
 import path from 'path';
 import express from 'express';
 import helmet from 'helmet';
+import { ApolloServer } from '@apollo/server';
+import { expressMiddleware } from '@apollo/server/express4';
+import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled';
 
 import config from './config';
 import { rutaNoEncontrada, manejadorErrores } from './middleware/errores';
-import authRoutes from './routes/auth.routes';
-import productosRoutes from './routes/productos.routes';
-import pedidosRoutes from './routes/pedidos.routes';
-import reportesRoutes from './routes/reportes.routes';
-import comentariosRoutes from './routes/comentarios.routes';
-import adminRoutes from './routes/admin.routes';
-import debugRoutes from './routes/debug.routes';
+import adminRoutes from './routes/admin.routes'; // Dejar solo POST /imagenes aquí
 import { endpointTokenCsrf } from './middleware/csrf';
+import { resolvers } from './graphql/resolvers';
+import { crearContexto, ContextoGraphQL } from './graphql/contexto';
+import { formatearError } from './graphql/seguridad';
 
-const app = express();
+export async function crearApp() {
+  const app = express();
+  const esProduccion = process.env.NODE_ENV === 'production';
 
-app.use(
-  helmet({
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-        fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-        imgSrc: ["'self'", 'data:'],
-        objectSrc: ["'none'"],
-        baseUri: ["'self'"],
-        frameAncestors: ["'none'"],
-      },
-    },
-  })
-);
+  app.use(
+    helmet({
+      contentSecurityPolicy: esProduccion
+        ? {
+            directives: {
+              defaultSrc: ["'self'"],
+              scriptSrc: ["'self'"],
+              styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+              fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+              imgSrc: ["'self'", 'data:'],
+              objectSrc: ["'none'"],
+              baseUri: ["'self'"],
+              frameAncestors: ["'none'"],
+            },
+          }
+        : false, // En desarrollo permite usar Apollo Sandbox en el navegador
+    })
+  );
 
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true }));
+  app.use(express.json({ limit: '100kb' }));
+  app.use(express.urlencoded({ extended: true }));
 
-// Archivos subidos por el panel de administración.
-app.use('/uploads', express.static(config.uploadsDir));
+  // Archivos subidos por el panel de administración
+  app.use('/uploads', express.static(config.uploadsDir));
 
-// Sitio web estático
-app.use(express.static(path.join(__dirname, 'public')));
+  // Sitio web estático
+  app.use(express.static(path.join(__dirname, 'public')));
 
-// --- API --------------------------------------------------------------------
-app.get('/api/salud', (req, res) => {
-  res.json({ ok: true, servicio: 'cafeteria-origen', hora: new Date().toISOString() });
-});
+  // --- Endpoints REST que se conservan --------------------------------------
+  app.get('/api/salud', (_req, res) => {
+    res.json({ ok: true, servicio: 'cafeteria-origen', hora: new Date().toISOString() });
+  });
 
-app.get('/api/csrf-token', endpointTokenCsrf);
+  app.get('/api/csrf-token', endpointTokenCsrf);
+  app.use('/api/admin', adminRoutes); // Solo POST /api/admin/imagenes
 
-app.use('/api/auth', authRoutes);
-app.use('/api/productos', productosRoutes);
-app.use('/api/pedidos', pedidosRoutes);
-app.use('/api/reportes', reportesRoutes);
-app.use('/api/comentarios', comentariosRoutes);
-app.use('/api/admin', adminRoutes);
-app.use('/api/_diagnostico', debugRoutes);
+  // --- API GraphQL ----------------------------------------------------------
+  const typeDefs = fs.readFileSync(
+    path.join(__dirname, 'graphql', 'schema.graphql'),
+    'utf-8'
+  );
 
-app.use('/api', rutaNoEncontrada);
+  const server = new ApolloServer<ContextoGraphQL>({
+    typeDefs,
+    resolvers,
+    csrfPrevention: true,
+    introspection: !esProduccion,
+    formatError: formatearError,
+    plugins: esProduccion ? [ApolloServerPluginLandingPageDisabled()] : [],
+  });
 
-app.use(manejadorErrores);
+  await server.start();
 
-export default app;
+  app.use(
+    '/graphql',
+    expressMiddleware(server, {
+      context: async ({ req, res }) => crearContexto(req, res),
+    })
+  );
+
+  app.use('/api', rutaNoEncontrada);
+  app.use(manejadorErrores);
+
+  return app;
+}
