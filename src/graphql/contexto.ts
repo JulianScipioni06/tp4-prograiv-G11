@@ -1,4 +1,5 @@
-import type { Request, Response } from 'express';
+﻿import type { Request, Response } from 'express';
+import { crearLoaders, type Loaders } from './loaders';
 
 export interface UsuarioSesion {
     id: number;
@@ -10,6 +11,7 @@ export interface ContextoGraphQL {
     req: Request;
     res: Response;
     usuario: UsuarioSesion | null;
+    loaders: Loaders;
 }
 
 export async function crearContexto(
@@ -22,5 +24,6 @@ export async function crearContexto(
         req,
         res,
         usuario,
+        loaders: crearLoaders(),
     };
 }

@@ -1,4 +1,4 @@
-import * as db from '../db';
+﻿import * as db from '../db';
 import { calcularPrecio } from '../catalogo';
 import {
   ErrorValidacion,
@@ -133,4 +133,108 @@ export async function cambiarEstado(id: Id, estado: string): Promise<Pedido | nu
     [estadoValido, idValido]
   );
   return rows[0] || null;
+}
+
+export interface ItemPedidoGraphQL {
+  productoId: number;
+  cantidad: number;
+}
+
+export interface NuevoPedidoGraphQL {
+  mesaId: number | null;
+  items: ItemPedidoGraphQL[];
+}
+
+export interface ItemPedidoCreado {
+  productoId: number;
+  cantidad: number;
+  subtotal: number;
+}
+
+export interface PedidoCreadoGraphQL {
+  id: number;
+  mesaId: number | null;
+  estado: 'PENDIENTE';
+  items: ItemPedidoCreado[];
+  total: number;
+  creadoEn: string;
+}
+
+export class ErrorPedidoNegocio extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ErrorPedidoNegocio';
+  }
+}
+
+export async function crearPedidoGraphQL(input: NuevoPedidoGraphQL): Promise<PedidoCreadoGraphQL> {
+  if (input.mesaId !== null) {
+    const mesa = await db.query<{ id: number }>('SELECT id FROM mesas WHERE id = $1', [input.mesaId]);
+    if (!mesa.rows[0]) {
+      throw new ErrorPedidoNegocio('La mesa indicada no existe.');
+    }
+  }
+
+  const idsProductos = input.items.map((i) => i.productoId);
+  const { rows: productos } = await db.query<Producto>(
+    'SELECT * FROM productos WHERE id = ANY($1::int[]) AND activo = true',
+    [idsProductos]
+  );
+  const productosPorId = new Map<number, Producto>();
+  for (const producto of productos) {
+    productosPorId.set(producto.id, producto);
+  }
+
+  const itemsCalculados: ItemPedidoCreado[] = [];
+  for (const item of input.items) {
+    const producto = productosPorId.get(item.productoId);
+    if (!producto) {
+      throw new ErrorPedidoNegocio('El producto indicado no existe.');
+    }
+    const precioUnitario = calcularPrecio(producto);
+    itemsCalculados.push({
+      productoId: producto.id,
+      cantidad: item.cantidad,
+      subtotal: precioUnitario * item.cantidad,
+    });
+  }
+
+  const total = itemsCalculados.reduce((acc, item) => acc + item.subtotal, 0);
+
+  const cliente = await db.pool.connect();
+  try {
+    await cliente.query('BEGIN');
+
+    const { rows: pedidos } = await cliente.query<{ id: number; creado_en: Date | string }>(
+      `INSERT INTO pedidos (mesa, cliente, estado, total)
+       VALUES ($1, $2, 'abierto', $3)
+       RETURNING id, creado_en`,
+      [input.mesaId === null ? null : String(input.mesaId), 'graphql', total]
+    );
+    const pedido = pedidos[0];
+
+    for (const item of itemsCalculados) {
+      await cliente.query(
+        `INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario)
+         VALUES ($1, $2, $3, $4)`,
+        [pedido.id, item.productoId, item.cantidad, item.subtotal / item.cantidad]
+      );
+    }
+
+    await cliente.query('COMMIT');
+
+    return {
+      id: pedido.id,
+      mesaId: input.mesaId,
+      estado: 'PENDIENTE',
+      items: itemsCalculados,
+      total,
+      creadoEn: new Date(pedido.creado_en).toISOString(),
+    };
+  } catch (error) {
+    await cliente.query('ROLLBACK');
+    throw error;
+  } finally {
+    cliente.release();
+  }
 }
