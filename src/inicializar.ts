@@ -52,31 +52,35 @@ export const USUARIOS_INICIALES: UsuarioInicial[] = [
   },
 ];
 
-export async function inicializarBase(): Promise<void> {
+const NUMEROS_MESA_INICIALES = [1, 2, 3, 4, 5] as const;
+
+async function asegurarTablaMesas(): Promise<void> {
   await db.query(`
     CREATE TABLE IF NOT EXISTS mesas (
       id SERIAL PRIMARY KEY,
       numero INTEGER NOT NULL UNIQUE
     )
   `);
+}
 
-  // --- Usuarios -------------------------------------------------------------
+async function sembrarUsuariosIniciales(): Promise<void> {
   for (const usuario of USUARIOS_INICIALES) {
     const hash = await bcrypt.hash(usuario.password, 10);
     await db.query(
       `INSERT INTO usuarios (username, password, rol, nombre)
-      VALUES ($1, $2, $3, $4)
-      ON CONFLICT (username) DO NOTHING`,
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (username) DO NOTHING`,
       [usuario.username, hash, usuario.rol, usuario.nombre]
     );
   }
+}
 
-  // --- Catǭlogo -------------------------------------------------------------
+async function sembrarCatalogoInicial(): Promise<void> {
   for (const producto of CATALOGO) {
     await db.query(
       `INSERT INTO productos (nombre, tipo, variedad, tamano, gramos, precio_base, precio_por_gramo, descripcion)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-      ON CONFLICT (nombre) DO NOTHING`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (nombre) DO NOTHING`,
       [
         producto.nombre,
         producto.tipo,
@@ -89,11 +93,20 @@ export async function inicializarBase(): Promise<void> {
       ]
     );
   }
+}
 
-  for (const numero of [1, 2, 3, 4, 5]) {
+async function sembrarMesasIniciales(): Promise<void> {
+  for (const numero of NUMEROS_MESA_INICIALES) {
     await db.query(
       'INSERT INTO mesas (numero) VALUES ($1) ON CONFLICT (numero) DO NOTHING',
       [numero]
     );
   }
+}
+
+export async function inicializarBase(): Promise<void> {
+  await asegurarTablaMesas();
+  await sembrarUsuariosIniciales();
+  await sembrarCatalogoInicial();
+  await sembrarMesasIniciales();
 }

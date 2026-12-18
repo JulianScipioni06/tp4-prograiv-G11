@@ -167,38 +167,52 @@ export class ErrorPedidoNegocio extends Error {
   }
 }
 
-export async function crearPedidoGraphQL(input: NuevoPedidoGraphQL): Promise<PedidoCreadoGraphQL> {
-  if (input.mesaId !== null) {
-    const mesa = await db.query<{ id: number }>('SELECT id FROM mesas WHERE id = $1', [input.mesaId]);
-    if (!mesa.rows[0]) {
-      throw new ErrorPedidoNegocio('La mesa indicada no existe.');
-    }
+async function asegurarMesaExiste(mesaId: number): Promise<void> {
+  const mesa = await db.query<{ id: number }>('SELECT id FROM mesas WHERE id = $1', [mesaId]);
+  if (!mesa.rows[0]) {
+    throw new ErrorPedidoNegocio('La mesa indicada no existe.');
   }
+}
 
-  const idsProductos = input.items.map((i) => i.productoId);
-  const { rows: productos } = await db.query<Producto>(
+async function obtenerProductosActivos(idsProductos: number[]): Promise<Map<number, Producto>> {
+  const { rows } = await db.query<Producto>(
     'SELECT * FROM productos WHERE id = ANY($1::int[]) AND activo = true',
     [idsProductos]
   );
+
   const productosPorId = new Map<number, Producto>();
-  for (const producto of productos) {
+  for (const producto of rows) {
     productosPorId.set(producto.id, producto);
   }
+  return productosPorId;
+}
 
-  const itemsCalculados: ItemPedidoCreado[] = [];
-  for (const item of input.items) {
+function calcularItems(
+  items: ItemPedidoGraphQL[],
+  productosPorId: Map<number, Producto>
+): ItemPedidoCreado[] {
+  return items.map((item) => {
     const producto = productosPorId.get(item.productoId);
     if (!producto) {
       throw new ErrorPedidoNegocio('El producto indicado no existe.');
     }
+
     const precioUnitario = calcularPrecio(producto);
-    itemsCalculados.push({
+    return {
       productoId: producto.id,
       cantidad: item.cantidad,
       subtotal: precioUnitario * item.cantidad,
-    });
+    };
+  });
+}
+
+export async function crearPedidoGraphQL(input: NuevoPedidoGraphQL): Promise<PedidoCreadoGraphQL> {
+  if (input.mesaId !== null) {
+    await asegurarMesaExiste(input.mesaId);
   }
 
+  const productosPorId = await obtenerProductosActivos(input.items.map((item) => item.productoId));
+  const itemsCalculados = calcularItems(input.items, productosPorId);
   const total = itemsCalculados.reduce((acc, item) => acc + item.subtotal, 0);
 
   const cliente = await db.pool.connect();
@@ -214,10 +228,11 @@ export async function crearPedidoGraphQL(input: NuevoPedidoGraphQL): Promise<Ped
     const pedido = pedidos[0];
 
     for (const item of itemsCalculados) {
+      const precioUnitario = item.subtotal / item.cantidad;
       await cliente.query(
         `INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario)
          VALUES ($1, $2, $3, $4)`,
-        [pedido.id, item.productoId, item.cantidad, item.subtotal / item.cantidad]
+        [pedido.id, item.productoId, item.cantidad, precioUnitario]
       );
     }
 

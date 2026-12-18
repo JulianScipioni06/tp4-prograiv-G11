@@ -1,32 +1,161 @@
 ﻿import { GraphQLError } from 'graphql';
 import { z } from 'zod';
-import type { Resolvers } from '../generated/types';
+import type { Resolvers, ResolversParentTypes } from '../generated/types';
 import { crearPedidoGraphQL, ErrorPedidoNegocio } from '../../services/pedidos.service';
+import type { PedidoCreadoGraphQL } from '../../services/pedidos.service';
+import { crearLoaders } from '../loaders';
+import type { ContextoGraphQL } from '../contexto';
 
 const itemPedidoSchema = z.object({
-  productoId: z.string().regex(/^\d+$/, 'El id de producto es inválido.').transform(Number),
-  cantidad: z.number().int('La cantidad debe ser un entero entre 1 y 20.').min(1, 'La cantidad debe ser un entero entre 1 y 20.').max(20, 'La cantidad debe ser un entero entre 1 y 20.'),
+  productoId: z
+    .string()
+    .regex(/^\d+$/, 'El id de producto es inválido.')
+    .transform((valor) => Number(valor)),
+  cantidad: z
+    .number()
+    .int('La cantidad debe ser un entero entre 1 y 20.')
+    .min(1, 'La cantidad debe ser un entero entre 1 y 20.')
+    .max(20, 'La cantidad debe ser un entero entre 1 y 20.'),
 });
 
 const nuevoPedidoSchema = z.object({
-  mesaId: z.number().int('El id de mesa es inválido.').positive('El id de mesa es inválido.').nullable().optional(),
-  items: z.array(itemPedidoSchema).min(1, 'El pedido debe incluir al menos 1 ítem.').max(20, 'No se permiten más de 20 ítems.'),
+  mesaId: z
+    .number()
+    .int('El id de mesa es inválido.')
+    .positive('El id de mesa es inválido.')
+    .nullable()
+    .optional(),
+  items: z
+    .array(itemPedidoSchema)
+    .min(1, 'El pedido debe incluir al menos 1 ítem.')
+    .max(20, 'No se permiten más de 20 ítems.'),
 });
+
+type ItemPedidoPadre = {
+  productoId: string;
+  cantidad: number;
+  subtotal: number;
+};
+
+type PedidoPadre = {
+  id: string;
+  mesaId: number | null;
+  estado: 'PENDIENTE';
+  total: number;
+  creadoEn: string;
+  items: ItemPedidoPadre[];
+};
+
+type PedidoParentRuntime = ResolversParentTypes['Pedido'] & {
+  mesaId?: number | null;
+  mesa?: { id?: string | number | null } | null;
+  items?: Array<ItemPedidoPadre | (ResolversParentTypes['ItemPedido'] & { productoId?: string | number; producto?: { id?: string | number | null } })>;
+};
+
+type ItemPedidoParentRuntime = ResolversParentTypes['ItemPedido'] & {
+  productoId?: string | number;
+  producto?: { id?: string | number | null } | null;
+};
 
 function primerMensajeZod(error: z.ZodError): string {
   return error.issues[0]?.message ?? 'Los datos del pedido son inválidos.';
 }
 
-type PedidoGql = {
-  id: string;
-  mesa: { id: string; numero: number } | null;
-  estado: 'PENDIENTE';
-  items: Array<{ cantidad: number; subtotal: number; productoId: string }>;
-  total: number;
-  creadoEn: string;
-};
+function mapearPedidoAGraphQL(pedido: PedidoCreadoGraphQL): PedidoPadre {
+  return {
+    id: String(pedido.id),
+    mesaId: pedido.mesaId,
+    estado: pedido.estado,
+    total: pedido.total,
+    creadoEn: pedido.creadoEn,
+    items: pedido.items.map((item) => ({
+      productoId: String(item.productoId),
+      cantidad: item.cantidad,
+      subtotal: item.subtotal,
+    })),
+  };
+}
 
-type ItemPedidoGql = { cantidad: number; subtotal: number; productoId: string };
+function comoPedidoParent(pedido: PedidoPadre): ResolversParentTypes['Pedido'] {
+  return pedido as unknown as ResolversParentTypes['Pedido'];
+}
+
+function comoItemPedidoParent(item: ItemPedidoPadre): ResolversParentTypes['ItemPedido'] {
+  return item as unknown as ResolversParentTypes['ItemPedido'];
+}
+
+function comoMesaParent(mesa: { id: string; numero: number }): ResolversParentTypes['Mesa'] {
+  return mesa as unknown as ResolversParentTypes['Mesa'];
+}
+
+function comoProductoParent(producto: {
+  id: string;
+  tipo: 'EXPRESO' | 'FILTRADO' | 'PASTELERIA';
+  nombre: string;
+  tamanio?: string | null;
+  gramosCafe?: number | null;
+  variedad?: { nombre: string; descripcion: string } | null;
+  precio: number;
+}): ResolversParentTypes['Producto'] {
+  return producto as unknown as ResolversParentTypes['Producto'];
+}
+
+function leerMesaId(parent: ResolversParentTypes['Pedido']): number | null {
+  const valor = parent as PedidoParentRuntime;
+  if (typeof valor.mesaId === 'number' && Number.isInteger(valor.mesaId) && valor.mesaId > 0) {
+    return valor.mesaId;
+  }
+  if (valor.mesaId === null) {
+    return null;
+  }
+
+  const idMesa = valor.mesa?.id;
+  if (typeof idMesa === 'number' && Number.isInteger(idMesa) && idMesa > 0) {
+    return idMesa;
+  }
+  if (typeof idMesa === 'string' && /^\d+$/.test(idMesa)) {
+    return Number(idMesa);
+  }
+  return null;
+}
+
+function leerItems(parent: ResolversParentTypes['Pedido']): ItemPedidoPadre[] {
+  const valor = parent as PedidoParentRuntime;
+  if (!Array.isArray(valor.items)) {
+    return [];
+  }
+
+  return valor.items.flatMap((item) => {
+    const productoId = leerProductoId(item as unknown as ResolversParentTypes['ItemPedido']);
+    if (!Number.isInteger(productoId) || productoId <= 0) {
+      return [];
+    }
+    return [{
+      productoId: String(productoId),
+      cantidad: item.cantidad,
+      subtotal: item.subtotal,
+    }];
+  });
+}
+
+function leerProductoId(parent: ResolversParentTypes['ItemPedido']): number {
+  const valor = parent as ItemPedidoParentRuntime;
+  if (typeof valor.productoId === 'number' && Number.isInteger(valor.productoId) && valor.productoId > 0) {
+    return valor.productoId;
+  }
+  if (typeof valor.productoId === 'string' && /^\d+$/.test(valor.productoId)) {
+    return Number(valor.productoId);
+  }
+
+  const idProducto = valor.producto?.id;
+  if (typeof idProducto === 'number' && Number.isInteger(idProducto) && idProducto > 0) {
+    return idProducto;
+  }
+  if (typeof idProducto === 'string' && /^\d+$/.test(idProducto)) {
+    return Number(idProducto);
+  }
+  return NaN;
+}
 
 export const resolvers: Resolvers = {
   Query: {
@@ -43,7 +172,7 @@ export const resolvers: Resolvers = {
   },
 
   Mutation: {
-    crearPedido: async (_parent, args, _context) => {
+    crearPedido: async (_parent, args) => {
       const parseado = nuevoPedidoSchema.safeParse(args.input);
       if (!parseado.success) {
         throw new GraphQLError(primerMensajeZod(parseado.error), {
@@ -51,29 +180,16 @@ export const resolvers: Resolvers = {
         });
       }
 
-      const input = {
-        mesaId: parseado.data.mesaId ?? null,
-        items: parseado.data.items.map((item) => ({
-          productoId: item.productoId,
-          cantidad: item.cantidad,
-        })),
-      };
-
       try {
-        const pedido = await crearPedidoGraphQL(input);
-        const resultado: PedidoGql = {
-          id: String(pedido.id),
-          mesa: pedido.mesaId === null ? null : { id: String(pedido.mesaId), numero: 0 },
-          estado: pedido.estado,
-          items: pedido.items.map((item) => ({
+        const pedido = await crearPedidoGraphQL({
+          mesaId: parseado.data.mesaId ?? null,
+          items: parseado.data.items.map((item) => ({
+            productoId: item.productoId,
             cantidad: item.cantidad,
-            subtotal: item.subtotal,
-            productoId: String(item.productoId),
           })),
-          total: pedido.total,
-          creadoEn: pedido.creadoEn,
-        };
-        return resultado as unknown as never;
+        });
+
+        return comoPedidoParent(mapearPedidoAGraphQL(pedido));
       } catch (error) {
         if (error instanceof ErrorPedidoNegocio) {
           throw new GraphQLError(error.message, {
@@ -87,36 +203,42 @@ export const resolvers: Resolvers = {
 
   Pedido: {
     mesa: async (parent, _args, context) => {
-      const pedido = parent as unknown as PedidoGql;
-      if (!pedido.mesa?.id) return null;
-      const mesa = await context.loaders.mesasPorId.load(Number(pedido.mesa.id));
-      if (!mesa) return null;
-      return { id: String(mesa.id), numero: mesa.numero } as unknown as never;
+      const mesaId = leerMesaId(parent);
+      if (mesaId === null) {
+        return null;
+      }
+
+      const loaders = (context as Partial<ContextoGraphQL>).loaders ?? crearLoaders();
+      const mesa = await loaders.mesasPorId.load(mesaId);
+      if (!mesa) {
+        return null;
+      }
+
+      return comoMesaParent({ id: mesa.id, numero: mesa.numero });
     },
     items: (parent) => {
-      const pedido = parent as unknown as PedidoGql;
-      return pedido.items as unknown as never;
+      return leerItems(parent).map(comoItemPedidoParent);
     },
   },
 
   ItemPedido: {
     producto: async (parent, _args, context) => {
-      const item = parent as unknown as ItemPedidoGql;
-      const cargado = await context.loaders.productosPorId.load(Number(item.productoId));
-      if (!cargado) {
+      const productoId = leerProductoId(parent);
+      if (!Number.isInteger(productoId) || productoId <= 0) {
         throw new GraphQLError('El producto indicado no existe.', {
           extensions: { code: 'BAD_USER_INPUT' },
         });
       }
-      return {
-        id: String(cargado.id),
-        tipo: cargado.tipo,
-        nombre: cargado.nombre,
-        tamanio: cargado.tamanio,
-        gramosCafe: cargado.gramosCafe,
-        variedad: cargado.variedad,
-        precio: cargado.precio,
-      } as unknown as never;
+
+      const loaders = (context as Partial<ContextoGraphQL>).loaders ?? crearLoaders();
+      const producto = await loaders.productosPorId.load(productoId);
+      if (!producto) {
+        throw new GraphQLError('El producto indicado no existe.', {
+          extensions: { code: 'BAD_USER_INPUT' },
+        });
+      }
+
+      return comoProductoParent(producto);
     },
   },
 };

@@ -1,24 +1,13 @@
 ﻿import DataLoader from 'dataloader';
 import * as db from '../db';
 import { calcularPrecio } from '../catalogo';
-import type { Producto } from '../tipos';
+import type { Producto as ProductoDb } from '../tipos';
+import type { Producto, Mesa } from './generated/types';
 
-export interface ProductoLoaderValue {
-  id: number;
-  tipo: 'EXPRESO' | 'FILTRADO' | 'PASTELERIA';
-  nombre: string;
-  tamanio: string | null;
-  gramosCafe: number | null;
-  variedad: { nombre: string; descripcion: string } | null;
-  precio: number;
-}
+type ProductoGql = Omit<Producto, '__typename'>;
+type MesaGql = Pick<Mesa, 'id' | 'numero'>;
 
-export interface MesaLoaderValue {
-  id: number;
-  numero: number;
-}
-
-const TIPO_A_GRAPHQL: Record<string, 'EXPRESO' | 'FILTRADO' | 'PASTELERIA'> = {
+const TIPO_A_GRAPHQL: Record<ProductoDb['tipo'], ProductoGql['tipo']> = {
   espresso: 'EXPRESO',
   filtrado: 'FILTRADO',
   pasteleria: 'PASTELERIA',
@@ -31,12 +20,11 @@ const NOTAS_ORIGEN: Record<string, string> = {
   Etiopia: 'Acidez muy viva, cuerpo ligero, notas frutales.',
 };
 
-function mapearProducto(producto: Producto): ProductoLoaderValue {
-  const tipo = TIPO_A_GRAPHQL[producto.tipo] ?? 'EXPRESO';
+function mapearProducto(producto: ProductoDb): ProductoGql {
   const nombreVariedad = producto.variedad ?? null;
   return {
-    id: producto.id,
-    tipo,
+    id: String(producto.id),
+    tipo: TIPO_A_GRAPHQL[producto.tipo],
     nombre: producto.nombre,
     tamanio: producto.tamano ?? null,
     gramosCafe: producto.gramos ?? null,
@@ -51,31 +39,45 @@ function mapearProducto(producto: Producto): ProductoLoaderValue {
 }
 
 export function crearLoaders() {
-  const productosPorId = new DataLoader<number, ProductoLoaderValue | null>(async (ids) => {
-    const { rows } = await db.query<Producto>(
-      'SELECT * FROM productos WHERE id = ANY($1::int[])',
-      [ids as number[]]
-    );
-    const porId = new Map<number, ProductoLoaderValue>();
-    for (const row of rows) {
-      porId.set(row.id, mapearProducto(row));
+  const productosPorId = new DataLoader<number, ProductoGql | null>(async (ids) => {
+    const idsNormalizados = ids.map((id) => Number(id));
+    const idsValidos = idsNormalizados.filter((id) => Number.isInteger(id) && id > 0);
+
+    const porId = new Map<number, ProductoGql>();
+    if (idsValidos.length > 0) {
+      const { rows } = await db.query<ProductoDb>(
+        'SELECT * FROM productos WHERE id = ANY($1::int[])',
+        [idsValidos]
+      );
+      for (const row of rows) {
+        porId.set(Number(row.id), mapearProducto(row));
+      }
     }
-    return ids.map((id) => porId.get(id) ?? null);
+
+    return idsNormalizados.map((id) => porId.get(id) ?? null);
   });
 
-  const mesasPorId = new DataLoader<number, MesaLoaderValue | null>(async (ids) => {
-    const { rows } = await db.query<MesaLoaderValue>(
-      'SELECT id, numero FROM mesas WHERE id = ANY($1::int[])',
-      [ids as number[]]
-    );
-    const porId = new Map<number, MesaLoaderValue>();
-    for (const row of rows) {
-      porId.set(Number(row.id), { id: Number(row.id), numero: Number(row.numero) });
+  const mesasPorId = new DataLoader<number, MesaGql | null>(async (ids) => {
+    const idsNormalizados = ids.map((id) => Number(id));
+    const idsValidos = idsNormalizados.filter((id) => Number.isInteger(id) && id > 0);
+
+    const porId = new Map<number, MesaGql>();
+    if (idsValidos.length > 0) {
+      const { rows } = await db.query<{ id: number | string; numero: number | string }>(
+        'SELECT id, numero FROM mesas WHERE id = ANY($1::int[])',
+        [idsValidos]
+      );
+      for (const row of rows) {
+        const id = Number(row.id);
+        porId.set(id, { id: String(id), numero: Number(row.numero) });
+      }
     }
-    return ids.map((id) => porId.get(id) ?? null);
+
+    return idsNormalizados.map((id) => porId.get(id) ?? null);
   });
 
   return { productosPorId, mesasPorId };
 }
 
 export type Loaders = ReturnType<typeof crearLoaders>;
+export type { ProductoGql, MesaGql };
