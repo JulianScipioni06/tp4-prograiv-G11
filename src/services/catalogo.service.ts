@@ -7,6 +7,7 @@ export interface FiltrosCatalogo {
   tipo?: string;
   variedad?: string;
   q?: string;
+  precioMax?: number;
 }
 
 /** Datos que manda el panel de administración al crear o editar. */
@@ -33,24 +34,30 @@ type Id = number | string;
 
 /** Lista productos aplicando los filtros del menú. */
 export async function listar(filtros: FiltrosCatalogo = {}): Promise<ProductoConPrecio[]> {
-  const { tipo, variedad, q } = filtros;
+  const { tipo, variedad, q, precioMax } = filtros;
 
   // FALLA: concatenación directa de entrada de usuario en la consulta.
   let sql = 'SELECT * FROM productos WHERE activo = true';
   const params: unknown[] = [];
 
-if (tipo) {
-  params.push(tipo);
-  sql += ' AND tipo = $' + params.length;
-}
-if (variedad) {
-  params.push(variedad);
-  sql += ' AND variedad = $' + params.length;
-}
-if (q) {
-  params.push(`%${q}%`);
-  sql += ' AND (nombre ILIKE $' + params.length + ' OR descripcion ILIKE $' + params.length + ')';
-}
+  if (tipo) {
+    params.push(tipo);
+    sql += ' AND tipo = $' + params.length;
+  }
+  if (variedad) {
+    params.push(variedad);
+    sql += ' AND variedad = $' + params.length;
+  }
+  if (q) {
+    params.push(`%${q}%`);
+    sql += ' AND (nombre ILIKE $' + params.length + ' OR descripcion ILIKE $' + params.length + ')';
+  }
+  if (precioMax !== undefined) {
+    params.push(precioMax);
+    sql +=
+      ' AND (COALESCE(gramos, 0) * COALESCE(precio_por_gramo, 0) + COALESCE(precio_base, 0)) <= $' +
+      params.length;
+  }
 
   sql += ' ORDER BY tipo, variedad NULLS FIRST, id';
 
