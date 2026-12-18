@@ -7,6 +7,7 @@ import { resolvers } from '../../src/graphql/resolvers';
 import type { ContextoGraphQL, UsuarioSesion } from '../../src/graphql/contexto';
 import type { Comentario } from '../../src/tipos';
 import * as comentariosService from '../../src/services/comentarios.service';
+import { crearLoaders } from '../../src/graphql/loaders';
 
 vi.mock('../../src/services/comentarios.service', () => ({
   listar: vi.fn(),
@@ -32,6 +33,7 @@ function crearContexto(usuario: UsuarioSesion | null): ContextoGraphQL {
     req: {} as ContextoGraphQL['req'],
     res: {} as ContextoGraphQL['res'],
     usuario,
+    loaders: crearLoaders(),
   };
 }
 
