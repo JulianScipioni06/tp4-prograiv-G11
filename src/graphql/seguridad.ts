@@ -90,6 +90,8 @@ export function formatearError(
     code = originalCode;
   } else if (typeof formatted === 'string' && CODIGOS_ESPERADOS.has(formatted)) {
     code = formatted;
+  } else if (typeof formatted === 'string' && CODIGOS_VALIDACION_GRAPHQL.has(formatted)) {
+    code = 'BAD_USER_INPUT';
   }
 
   /*

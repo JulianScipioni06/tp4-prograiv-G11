@@ -1,3 +1,4 @@
+import { lookup as lookupDns } from 'node:dns/promises';
 import { GraphQLError } from 'graphql';
 import { z } from 'zod';
 
@@ -7,6 +8,7 @@ import * as comentarios from '../../services/comentarios.service';
 import * as pedidos from '../../services/pedidos.service';
 import * as reportes from '../../services/reportes.service';
 import * as usuarios from '../../services/usuarios.service';
+import type { Rol } from '../../tipos';
 import type { ContextoGraphQL } from '../contexto';
 import type { Resolvers, ResolversParentTypes } from '../generated/types';
 import { crearLoaders } from '../loaders';
@@ -20,7 +22,7 @@ import {
 import { catalogoResolvers } from './catalogo.resolver';
 import { resenasResolver } from './resenas.resolver';
 
-const ORIGENES = ['Brasil', 'Colombia', 'Etiopía'] as const;
+const HOSTS_PERMITIDOS = new Set(['localhost', '127.0.0.1', 'db']);
 
 function errorCodigo(
   mensaje: string,
@@ -73,9 +75,27 @@ const esquemaResena = z.object({
 });
 
 const esquemaCambioRol = z.object({
-  usuarioId: z.string().regex(/^\d+$/, 'El id del usuario debe ser un entero positivo.'),
+  usuarioId: z
+    .string()
+    .regex(/^\d+$/, 'El id del usuario debe ser un entero positivo.')
+    .refine((valor) => Number(valor) > 0, 'El id del usuario debe ser un entero positivo.'),
   rol: z.enum(['ADMIN', 'BARISTA', 'MOZO', 'CLIENTE']),
 });
+
+const esquemaFechaIso = z
+  .string()
+  .refine((valor) => !Number.isNaN(Date.parse(valor)), 'La fecha debe tener formato ISO.');
+
+const esquemaReporte = z
+  .object({
+    desde: esquemaFechaIso.nullable().optional(),
+    hasta: esquemaFechaIso.nullable().optional(),
+  })
+  .refine(
+    ({ desde, hasta }) =>
+      !desde || !hasta || Date.parse(desde) <= Date.parse(hasta),
+    'La fecha desde no puede ser posterior a la fecha hasta.'
+  );
 
 const esquemaPedido = z.object({
   mesaId: z.number().int().min(1).optional(),
@@ -91,13 +111,25 @@ const esquemaPedido = z.object({
 });
 
 const esquemaHost = z.object({
-  host: z.string().trim().min(1).max(255),
+  host: z
+    .string()
+    .trim()
+    .min(1, 'El host es obligatorio.')
+    .max(255, 'El host es demasiado largo.')
+    .refine((host) => HOSTS_PERMITIDOS.has(host), 'El host no está permitido.'),
 });
 
 function validar<T>(esquema: z.ZodType<T>, valor: unknown): T {
   const resultado = esquema.safeParse(valor);
   if (!resultado.success) throw aErrorGraphQL(resultado.error);
   return resultado.data;
+}
+
+function fechaFin(valor: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(valor)) {
+    return new Date(`${valor}T23:59:59.999Z`);
+  }
+  return new Date(valor);
 }
 
 function formatearResena(resena: {
@@ -326,17 +358,15 @@ export const resolvers: Resolvers = {
     },
 
     reportePorOrigen: async (_parent, args, context) => {
-      exigirSesion(context, 'ADMIN', 'BARISTA');
-      const desde = args.desde ?? '';
-      const origen = ORIGENES.find((valor) => valor.toLowerCase() === desde.toLowerCase());
-      if (!origen) {
-        throw errorCodigo('El origen debe ser Brasil, Colombia o Etiopía.', 'BAD_USER_INPUT');
-      }
-      const filas = await reportes.ventasPorVariedad(origen);
+      exigirSesion(context, 'ADMIN');
+      const datos = validar(esquemaReporte, args);
+      const desde = datos.desde ? new Date(datos.desde) : undefined;
+      const hasta = datos.hasta ? fechaFin(datos.hasta) : undefined;
+      const filas = await reportes.reportePorOrigen(desde, hasta);
       return filas.map((fila) => ({
-        origen: fila.nombre,
+        origen: fila.origen,
         unidades: Number(fila.unidades),
-        facturado: Number(fila.total),
+        facturado: Number(fila.facturado),
       }));
     },
 
@@ -433,10 +463,13 @@ export const resolvers: Resolvers = {
     cambiarRol: async (_parent, args, context) => {
       exigirSesion(context, 'ADMIN');
       const datos = validar(esquemaCambioRol, args);
-      const usuario = await usuarios.actualizar(Number(datos.usuarioId), {
-        rol: datos.rol.toLowerCase() as 'admin' | 'barista' | 'mozo' | 'cliente',
-      });
-      if (!usuario) throw errorCodigo('Usuario no encontrado.', 'NOT_FOUND');
+      const usuarioId = Number(datos.usuarioId);
+      if (context.usuario && usuarioId === context.usuario.id) {
+        throw errorCodigo('No podés cambiar tu propio rol.', 'BAD_USER_INPUT');
+      }
+      const rol = datos.rol.toLowerCase() as Rol;
+      const usuario = await usuarios.cambiarRol(usuarioId, rol);
+      if (!usuario) throw errorCodigo('El usuario indicado no existe.', 'NOT_FOUND');
       return {
         id: String(usuario.id),
         usuario: usuario.username,
@@ -444,13 +477,15 @@ export const resolvers: Resolvers = {
       };
     },
 
-    probarConexion: (_parent, args, context) => {
+    probarConexion: async (_parent, args, context) => {
       exigirSesion(context, 'ADMIN');
       const datos = validar(esquemaHost, args);
-      if (!/^[a-zA-Z0-9.-]+$/.test(datos.host)) {
-        throw errorCodigo('Host no válido.', 'BAD_USER_INPUT');
+      try {
+        await lookupDns(datos.host);
+        return true;
+      } catch {
+        return false;
       }
-      return true;
     },
   },
 
