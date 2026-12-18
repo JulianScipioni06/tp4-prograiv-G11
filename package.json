@@ -11,7 +11,7 @@
     "codegen": "graphql-codegen --config codegen.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:seguridad": "vitest run tests/seguridad*.test.ts",
+    "test:seguridad": "vitest run --config vitest.seguridad.config.mts",
     "check:security": "node --import tsx scripts/check-security.ts"
   },
   "engines": {
