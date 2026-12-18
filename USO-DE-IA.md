@@ -21,16 +21,16 @@
 * **Cómo se detectó (con qué test o en qué revisión):** Al volver a ejecutar `docker compose exec app npx vitest run -t "F4 crearPedido"`, falló únicamente `CA-3: rechaza cantidad decimal/no entera` (`tests/graphql/crearPedido.test.ts:208`) con `AssertionError: expected undefined to be null`.
 * **Cómo se corrigió:** Se restauró `expect(res.body.data).toBeUndefined()` en el caso de cantidad decimal (`1.5`), conservando `expect(res.body.data).toBeNull()` en los casos que llegan al resolver y fallan con `BAD_USER_INPUT`. Tras ese ajuste, los 12 tests de `F4 crearPedido` pasaron en verde.
 
-## Entrada 4 — [Completar con falla 25–32 / hallazgo de seguridad o validación]
-* **Qué se le pidió al agente:** [Completar qué tarea o revisión se pidió.]
-* **Qué devolvió:** [Completar qué propuso o generó el agente.]
-* **Qué estaba mal o era inseguro:** [Completar qué riesgo de seguridad, bug o falla 25–32 se identificó.]
-* **Cómo se detectó (con qué test o en qué revisión):** [Completar en qué test o revisión de código se detectó.]
-* **Cómo se corrigió:** [Completar cómo se resolvió y verificó.]
+## Entrada 4 — Regresión en resolvers de campo por `context.loaders` ausente tras el refactor
+- **Qué se le pidió al agente:** Realizar un refactor interno de F4 (`crearPedido`) para eliminar casteos forzados y mejorar el tipado sin alterar los tests, y luego diagnosticar el `INTERNAL_SERVER_ERROR` en `["crearPedido", "mesa"]` y `["crearPedido", "items", 0, "producto"]`.
+- **Qué devolvió:** Actualizó `src/graphql/resolvers/index.ts` (fallback defensivo `context.loaders ?? crearLoaders()` y lectura tipada de IDs anidados) y `src/graphql/loaders.ts` (normalización/filtrado de IDs positivos antes del batch con `ANY($1::int[])`), además de tocar `src/graphql/contexto.ts`, `src/inicializar.ts`, `src/services/pedidos.service.ts` y una línea vacía en `codegen.ts`.
+- **Qué estaba mal o era inseguro:** Acceder sin resguardo a `context.loaders.*` en los field resolvers (`Pedido.mesa`, `ItemPedido.producto`) provocaba un `TypeError` cuando el contexto no traía loaders inicializados, y el acoplamiento a una sola forma del `parent` rompía `CA-1` y los dos casos de `CA-2`.
+- **Cómo se detectó (con qué test o en qué revisión):** Al correr `docker compose exec app npx vitest run -t "F4 crearPedido"` tras el refactor (3/12 tests fallaron con `INTERNAL_SERVER_ERROR`).
+- **Cómo se corrigió:** Se aplicó el fallback y la normalización en resolvers y loaders, se descartó el cambio en blanco de `codegen.ts` (`git checkout -- codegen.ts`) y se revalidó con `npx tsc --noEmit` (sin errores) y `docker compose exec app npx vitest run` (13/13 tests en verde).
 
-## Entrada 5 — [Completar con falla 25–32 / hallazgo adicional]
-* **Qué se le pidió al agente:** [Completar qué tarea o revisión se pidió.]
-* **Qué devolvió:** [Completar qué propuso o generó el agente.]
-* **Qué estaba mal o era inseguro:** [Completar qué riesgo de seguridad, bug o falla 25–32 se identificó.]
-* **Cómo se detectó (con qué test o en qué revisión):** [Completar en qué test o revisión de código se detectó.]
-* **Cómo se corrigió:** [Completar cómo se resolvió y verificó.]
+## Entrada 5 — Alcance de rama y runners incompatibles en verificación cruzada de pruebas
+- **Qué se le pidió al agente:** Verificar que los cambios de F4 no rompieran las pruebas ni el trabajo de los compañeros antes de abrir el PR.
+- **Qué devolvió:** Confirmó mediante `git diff --stat origin/master...HEAD` (25 archivos modificados) que no se tocaron `tests/auth.test.ts`, `tests/pedidos.test.ts`, `tests/productos.test.ts`, `tests/reportes.test.ts` ni `tests/seguridad*.test.ts`, y señaló que `node --test` fallaba por resolución ESM de imports TypeScript sin extensión (`tests/helpers`, `src/db`).
+- **Qué estaba mal o era inseguro:** Confiar en el fallo de `node --test` sobre archivos `.ts` como señal de regresión o incluir cambios de ruido en archivos compartidos (`package-lock.json` con 8.122 inserciones o ajustes en `src/app.ts`, `src/server.ts`, `tests/helpers.ts`) sin revisión explícita.
+- **Cómo se detectó (con qué test o en qué revisión):** Ejecución de `docker compose exec app node --test ...` (7 fallos por `ERR_MODULE_NOT_FOUND`), `npx vitest run` (7 suites TAP marcadas como sin suite en Vitest) y revisión del `diff` contra `origin/master`.
+- **Cómo se corrigió:** Se dejó asentado que el chequeo válido en este entorno es `npx tsc --noEmit` + `vitest run` para GraphQL/F4, y se revisó manualmente el `diff` de archivos compartidos antes del `push` a `feat/f4-crear-pedido`.
