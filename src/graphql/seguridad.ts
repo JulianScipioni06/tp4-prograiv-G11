@@ -38,27 +38,6 @@ const CODIGOS_VALIDACION_GRAPHQL = new Set([
     'BAD_USER_INPUT',
 ]);
 
-export function formatearError(
-    formattedError: GraphQLFormattedError,
-    _error: unknown
-    ): GraphQLFormattedError {
-    const code = formattedError.extensions?.code as string | undefined;
-
-    if (code && CODIGOS_VALIDACION_GRAPHQL.has(code)) {
-        return {
-        message: formattedError.message,
-        path: formattedError.path,
-        extensions: { code: 'BAD_USER_INPUT' },
-        };
-    }
-
-    if (code && CODIGOS_ESPERADOS.has(code)) {
-        return {
-        message: formattedError.message,
-        path: formattedError.path,
-        extensions: { code },
-        };
-    }
 /** Construye un error GraphQL con un código admitido por `formatearError`. */
 export function errorDeValidacion(mensaje: string): GraphQLError {
   return new GraphQLError(mensaje, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -111,6 +90,8 @@ export function formatearError(
     code = originalCode;
   } else if (typeof formatted === 'string' && CODIGOS_ESPERADOS.has(formatted)) {
     code = formatted;
+  } else if (typeof formatted === 'string' && CODIGOS_VALIDACION_GRAPHQL.has(formatted)) {
+    code = 'BAD_USER_INPUT';
   }
 
   /*

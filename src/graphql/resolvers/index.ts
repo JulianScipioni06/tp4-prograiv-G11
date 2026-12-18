@@ -1,11 +1,17 @@
+import { lookup as lookupDns } from 'node:dns/promises';
 import { GraphQLError } from 'graphql';
+import { z } from 'zod';
+
+import { crearSesion, destruirSesion } from '../../middleware/sesion';
+import * as catalogo from '../../services/catalogo.service';
+import * as comentarios from '../../services/comentarios.service';
+import * as pedidos from '../../services/pedidos.service';
+import * as reportes from '../../services/reportes.service';
+import * as usuarios from '../../services/usuarios.service';
+import type { Rol } from '../../tipos';
 import type { ContextoGraphQL } from '../contexto';
 import type { Resolvers, ResolversParentTypes } from '../generated/types';
 import { crearLoaders } from '../loaders';
-import { z } from 'zod';
-
-import type { Resolvers } from '../generated/types';
-import type { ContextoGraphQL } from '../contexto';
 import {
   aErrorGraphQL,
   exigirSesion,
@@ -13,14 +19,10 @@ import {
   validarPaginacion,
   verificarLimiteLogin,
 } from '../seguridad';
-import { crearSesion, destruirSesion } from '../../middleware/sesion';
-import * as catalogo from '../../services/catalogo.service';
-import * as pedidos from '../../services/pedidos.service';
-import * as reportes from '../../services/reportes.service';
-import * as usuarios from '../../services/usuarios.service';
-import * as comentarios from '../../services/comentarios.service';
+import { catalogoResolvers } from './catalogo.resolver';
+import { resenasResolver } from './resenas.resolver';
 
-const ORIGENES = ['Brasil', 'Colombia', 'Etiopía'] as const;
+const HOSTS_PERMITIDOS = new Set(['localhost', '127.0.0.1', 'db']);
 
 function errorCodigo(
   mensaje: string,
@@ -73,9 +75,27 @@ const esquemaResena = z.object({
 });
 
 const esquemaCambioRol = z.object({
-  usuarioId: z.string().regex(/^\d+$/, 'El id del usuario debe ser un entero positivo.'),
+  usuarioId: z
+    .string()
+    .regex(/^\d+$/, 'El id del usuario debe ser un entero positivo.')
+    .refine((valor) => Number(valor) > 0, 'El id del usuario debe ser un entero positivo.'),
   rol: z.enum(['ADMIN', 'BARISTA', 'MOZO', 'CLIENTE']),
 });
+
+const esquemaFechaIso = z
+  .string()
+  .refine((valor) => !Number.isNaN(Date.parse(valor)), 'La fecha debe tener formato ISO.');
+
+const esquemaReporte = z
+  .object({
+    desde: esquemaFechaIso.nullable().optional(),
+    hasta: esquemaFechaIso.nullable().optional(),
+  })
+  .refine(
+    ({ desde, hasta }) =>
+      !desde || !hasta || Date.parse(desde) <= Date.parse(hasta),
+    'La fecha desde no puede ser posterior a la fecha hasta.'
+  );
 
 const esquemaPedido = z.object({
   mesaId: z.number().int().min(1).optional(),
@@ -91,13 +111,25 @@ const esquemaPedido = z.object({
 });
 
 const esquemaHost = z.object({
-  host: z.string().trim().min(1).max(255),
+  host: z
+    .string()
+    .trim()
+    .min(1, 'El host es obligatorio.')
+    .max(255, 'El host es demasiado largo.')
+    .refine((host) => HOSTS_PERMITIDOS.has(host), 'El host no está permitido.'),
 });
 
 function validar<T>(esquema: z.ZodType<T>, valor: unknown): T {
   const resultado = esquema.safeParse(valor);
   if (!resultado.success) throw aErrorGraphQL(resultado.error);
   return resultado.data;
+}
+
+function fechaFin(valor: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(valor)) {
+    return new Date(`${valor}T23:59:59.999Z`);
+  }
+  return new Date(valor);
 }
 
 function formatearResena(resena: {
@@ -139,211 +171,6 @@ function formatearPedido(pedido: {
     items: [] as never[],
   };
 }
-
-export const resolvers: Resolvers = {
-  Query: {
-    yo: (_parent, _args, context) => {
-      if (!context.usuario) return null;
-      return {
-        id: String(context.usuario.id),
-        usuario: context.usuario.usuario,
-        rol: context.usuario.rol.toUpperCase() as 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE',
-      };
-    },
-
-    productos: async (_parent, args, context) => {
-      validarPaginacion(args.paginacion);
-      exigirSesion(context);
-      const filtro = args.filtro ?? {};
-      const filtros: { q?: string; variedad?: string } = {};
-      if (filtro.texto) filtros.q = filtro.texto;
-      if (filtro.origen) filtros.variedad = filtro.origen;
-      if (filtro.tipo) filtros.q = filtros.q ?? genero(filtro.tipo as string | null | undefined);
-      const productos = await catalogo.listar(filtros);
-      return paginar(productos, args.paginacion).map((producto) => ({
-        id: String(producto.id),
-        tipo: genero(producto.tipo as string | null | undefined) as 'EXPRESO' | 'FILTRADO' | 'PASTELERIA',
-        nombre: producto.nombre,
-        tamanio: producto.tamano ?? null,
-        gramosCafe: producto.gramos ?? null,
-        variedad: producto.variedad
-          ? { nombre: producto.variedad, descripcion: producto.descripcion ?? '' }
-          : null,
-        precio: producto.precio,
-      }));
-    },
-
-    producto: async (_parent, args, context) => {
-      exigirSesion(context);
-      const id = aEntero(args.id);
-      const producto = await catalogo.obtener(id);
-      if (!producto) return null;
-      return {
-        id: String(producto.id),
-        tipo: genero(producto.tipo as string | null | undefined) as 'EXPRESO' | 'FILTRADO' | 'PASTELERIA',
-        nombre: producto.nombre,
-        tamanio: producto.tamano ?? null,
-        gramosCafe: producto.gramos ?? null,
-        variedad: producto.variedad
-          ? { nombre: producto.variedad, descripcion: producto.descripcion ?? '' }
-          : null,
-        precio: producto.precio,
-      };
-    },
-
-    pedido: async (_parent, args, context) => {
-      exigirSesion(context);
-      const pedido = await pedidos.obtenerConItems(aEntero(args.id));
-      return pedido ? formatearPedido(pedido) : null;
-    },
-
-    pedidos: async (_parent, args, context) => {
-      validarPaginacion(args.paginacion);
-      exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO');
-      const mesa = args.mesaId === null || args.mesaId === undefined
-        ? undefined
-        : String(args.mesaId);
-      const lista = await pedidos.listar(mesa);
-      const estado = estadoServicio(args.estado);
-      const filtrados = estado ? lista.filter((p) => p.estado === estado) : lista;
-      return paginar(filtrados, args.paginacion).map(formatearPedido);
-    },
-
-    resenas: async (_parent, args, context) => {
-      validarPaginacion(args.paginacion);
-      exigirSesion(context);
-      const lista = await comentarios.listar();
-      return paginar(lista, args.paginacion).map(formatearResena);
-    },
-
-    reportePorOrigen: async (_parent, args, context) => {
-      exigirSesion(context, 'ADMIN', 'BARISTA');
-      const desde = args.desde ?? '';
-      const origen = ORIGENES.find((valor) => valor.toLowerCase() === desde.toLowerCase());
-      if (!origen) {
-        throw errorCodigo('El origen debe ser Brasil, Colombia o Etiopía.', 'BAD_USER_INPUT');
-      }
-      const filas = await reportes.ventasPorVariedad(origen);
-      return filas.map((fila) => ({
-        origen: fila.nombre,
-        unidades: Number(fila.unidades),
-        facturado: Number(fila.total),
-      }));
-    },
-
-    usuarios: async (_parent, args, context) => {
-      validarPaginacion(args.paginacion);
-      exigirSesion(context, 'ADMIN');
-      const lista = await usuarios.listar();
-      return paginar(lista, args.paginacion).map((usuario) => ({
-        id: String(usuario.id),
-        usuario: usuario.username,
-        rol: usuario.rol.toUpperCase() as 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE',
-      }));
-    },
-  },
-
-  Mesa: {
-    pedidos: async (parent, args, context) => {
-      validarPaginacion(args.paginacion);
-      exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO');
-      const lista = await pedidos.listar(String(parent.id));
-      const estado = estadoServicio(args.estado);
-      const filtrados = estado ? lista.filter((p) => p.estado === estado) : lista;
-      return paginar(filtrados, args.paginacion).map(formatearPedido);
-    },
-  },
-
-  Mutation: {
-    login: async (_parent, args, context: ContextoGraphQL) => {
-      const datos = validar(esquemaLogin, args);
-      verificarLimiteLogin(context.req, datos.usuario);
-
-      const usuario = await usuarios.autenticar(datos.usuario, datos.contrasena);
-      if (!usuario) {
-        throw errorCodigo('Usuario o contraseña incorrectos.', 'UNAUTHENTICATED');
-      }
-      limpiarIntentosLogin(context.req, datos.usuario);
-      crearSesion(context.req, context.res, {
-        id: usuario.id,
-        username: usuario.username,
-        rol: usuario.rol,
-        nombre: usuario.nombre,
-      });
-      return {
-        id: String(usuario.id),
-        usuario: usuario.username,
-        rol: usuario.rol.toUpperCase() as 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE',
-      };
-    },
-
-    logout: (_parent, _args, context) => {
-      exigirSesion(context);
-      destruirSesion(context.req);
-      return true;
-    },
-
-    crearPedido: async (_parent, args, context) => {
-      exigirSesion(context);
-      const datos = validar(esquemaPedido, args.input);
-      const pedido = await pedidos.crear({
-        mesa: String(datos.mesaId ?? 1),
-        cliente: context.usuario?.usuario ?? 'cliente',
-        items: datos.items.map((item) => ({
-          productoId: aEntero(item.productoId),
-          cantidad: item.cantidad,
-        })),
-      });
-      if (!pedido) throw errorCodigo('No se pudo crear el pedido.', 'NOT_FOUND');
-      return formatearPedido(pedido);
-    },
-
-    cambiarEstadoPedido: async (_parent, args, context) => {
-      exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO');
-      const id = aEntero(args.id);
-      const estado = estadoServicio(args.estado) ?? args.estado.toLowerCase();
-      const pedido = await pedidos.cambiarEstado(id, estado);
-      if (!pedido) throw errorCodigo('Pedido no encontrado.', 'NOT_FOUND');
-      return formatearPedido(pedido);
-    },
-
-    crearResena: async (_parent, args, context) => {
-      exigirSesion(context);
-      const datos = validar(esquemaResena, args);
-      if (!enRango(datos.texto, 1, 1000)) {
-        throw errorCodigo('El texto de la reseña es demasiado largo.', 'BAD_USER_INPUT');
-      }
-      const resena = await comentarios.crear({
-        autor: context.usuario?.usuario ?? 'Anónimo',
-        texto: datos.texto,
-        calificacion: datos.puntaje,
-      });
-      return formatearResena(resena);
-    },
-
-    cambiarRol: async (_parent, args, context) => {
-      exigirSesion(context, 'ADMIN');
-      const datos = validar(esquemaCambioRol, args);
-      const usuario = await usuarios.actualizar(Number(datos.usuarioId), {
-        rol: datos.rol.toLowerCase() as 'admin' | 'barista' | 'mozo' | 'cliente',
-      });
-      if (!usuario) throw errorCodigo('Usuario no encontrado.', 'NOT_FOUND');
-      return {
-        id: String(usuario.id),
-        usuario: usuario.username,
-        rol: usuario.rol.toUpperCase() as 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE',
-      };
-    },
-
-    probarConexion: (_parent, args, context) => {
-      exigirSesion(context, 'ADMIN');
-      const datos = validar(esquemaHost, args);
-      if (!/^[a-zA-Z0-9.-]+$/.test(datos.host)) {
-        throw errorCodigo('Host no válido.', 'BAD_USER_INPUT');
-      }
-      return true;
-import { catalogoResolvers } from './catalogo.resolver';
-import { resenasResolver } from './resenas.resolver';
 
 type ItemPedidoPadre = {
   productoId: string;
@@ -455,20 +282,211 @@ export const resolvers: Resolvers = {
   ...catalogoResolvers,
   Query: {
     ...catalogoResolvers.Query,
+    ...resenasResolver.Query,
     yo: (_parent, _args, context) => {
-      if (!context.usuario) {
-        return null;
-      }
+      if (!context.usuario) return null;
       return {
         id: String(context.usuario.id),
         usuario: context.usuario.usuario,
-        rol: context.usuario.rol,
+        rol: context.usuario.rol.toUpperCase() as 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE',
       };
     },
-    ...resenasResolver.Query,
+
+    productos: async (_parent, args, context) => {
+      validarPaginacion(args.paginacion);
+      exigirSesion(context);
+      const filtro = args.filtro ?? {};
+      const filtros: { q?: string; variedad?: string } = {};
+      if (filtro.texto) filtros.q = filtro.texto;
+      if (filtro.origen) filtros.variedad = filtro.origen;
+      if (filtro.tipo) filtros.q = filtros.q ?? genero(filtro.tipo as string | null | undefined);
+      const productos = await catalogo.listar(filtros);
+      return paginar(productos, args.paginacion).map((producto) => ({
+        id: String(producto.id),
+        tipo: genero(producto.tipo as string | null | undefined) as 'EXPRESO' | 'FILTRADO' | 'PASTELERIA',
+        nombre: producto.nombre,
+        tamanio: producto.tamano ?? null,
+        gramosCafe: producto.gramos ?? null,
+        variedad: producto.variedad
+          ? { nombre: producto.variedad, descripcion: producto.descripcion ?? '' }
+          : null,
+        precio: producto.precio,
+      }));
+    },
+
+    producto: async (_parent, args, context) => {
+      exigirSesion(context);
+      const id = aEntero(args.id);
+      const producto = await catalogo.obtener(id);
+      if (!producto) return null;
+      return {
+        id: String(producto.id),
+        tipo: genero(producto.tipo as string | null | undefined) as 'EXPRESO' | 'FILTRADO' | 'PASTELERIA',
+        nombre: producto.nombre,
+        tamanio: producto.tamano ?? null,
+        gramosCafe: producto.gramos ?? null,
+        variedad: producto.variedad
+          ? { nombre: producto.variedad, descripcion: producto.descripcion ?? '' }
+          : null,
+        precio: producto.precio,
+      };
+    },
+
+    pedido: async (_parent, args, context) => {
+      exigirSesion(context);
+      const pedido = await pedidos.obtenerConItems(aEntero(args.id));
+      return pedido ? formatearPedido(pedido) : null;
+    },
+
+    pedidos: async (_parent, args, context) => {
+      validarPaginacion(args.paginacion);
+      exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO');
+      const mesa = args.mesaId === null || args.mesaId === undefined
+        ? undefined
+        : String(args.mesaId);
+      const lista = await pedidos.listar(mesa);
+      const estado = estadoServicio(args.estado);
+      const filtrados = estado ? lista.filter((p) => p.estado === estado) : lista;
+      return paginar(filtrados, args.paginacion).map(formatearPedido);
+    },
+
+    resenas: async (_parent, args, context) => {
+      validarPaginacion(args.paginacion);
+      exigirSesion(context);
+      const lista = await comentarios.listar();
+      return paginar(lista, args.paginacion).map(formatearResena);
+    },
+
+    reportePorOrigen: async (_parent, args, context) => {
+      exigirSesion(context, 'ADMIN');
+      const datos = validar(esquemaReporte, args);
+      const desde = datos.desde ? new Date(datos.desde) : undefined;
+      const hasta = datos.hasta ? fechaFin(datos.hasta) : undefined;
+      const filas = await reportes.reportePorOrigen(desde, hasta);
+      return filas.map((fila) => ({
+        origen: fila.origen,
+        unidades: Number(fila.unidades),
+        facturado: Number(fila.facturado),
+      }));
+    },
+
+    usuarios: async (_parent, args, context) => {
+      validarPaginacion(args.paginacion);
+      exigirSesion(context, 'ADMIN');
+      const lista = await usuarios.listar();
+      return paginar(lista, args.paginacion).map((usuario) => ({
+        id: String(usuario.id),
+        usuario: usuario.username,
+        rol: usuario.rol.toUpperCase() as 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE',
+      }));
+    },
   },
+
+  Mesa: {
+    pedidos: async (parent, args, context) => {
+      validarPaginacion(args.paginacion);
+      exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO');
+      const lista = await pedidos.listar(String(parent.id));
+      const estado = estadoServicio(args.estado);
+      const filtrados = estado ? lista.filter((p) => p.estado === estado) : lista;
+      return paginar(filtrados, args.paginacion).map(formatearPedido);
+    },
+  },
+
   Mutation: {
-    ...resenasResolver.Mutation,
+    login: async (_parent, args, context: ContextoGraphQL) => {
+      const datos = validar(esquemaLogin, args);
+      verificarLimiteLogin(context.req, datos.usuario);
+
+      const usuario = await usuarios.autenticar(datos.usuario, datos.contrasena);
+      if (!usuario) {
+        throw errorCodigo('Usuario o contraseña incorrectos.', 'UNAUTHENTICATED');
+      }
+      limpiarIntentosLogin(context.req, datos.usuario);
+      crearSesion(context.req, context.res, {
+        id: usuario.id,
+        username: usuario.username,
+        rol: usuario.rol,
+        nombre: usuario.nombre,
+      });
+      return {
+        id: String(usuario.id),
+        usuario: usuario.username,
+        rol: usuario.rol.toUpperCase() as 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE',
+      };
+    },
+
+    logout: (_parent, _args, context) => {
+      exigirSesion(context);
+      destruirSesion(context.req);
+      return true;
+    },
+
+    crearPedido: async (_parent, args, context) => {
+      exigirSesion(context);
+      const datos = validar(esquemaPedido, args.input);
+      const pedido = await pedidos.crear({
+        mesa: String(datos.mesaId ?? 1),
+        cliente: context.usuario?.usuario ?? 'cliente',
+        items: datos.items.map((item) => ({
+          productoId: aEntero(item.productoId),
+          cantidad: item.cantidad,
+        })),
+      });
+      if (!pedido) throw errorCodigo('No se pudo crear el pedido.', 'NOT_FOUND');
+      return formatearPedido(pedido);
+    },
+
+    cambiarEstadoPedido: async (_parent, args, context) => {
+      exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO');
+      const id = aEntero(args.id);
+      const estado = estadoServicio(args.estado) ?? args.estado.toLowerCase();
+      const pedido = await pedidos.cambiarEstado(id, estado);
+      if (!pedido) throw errorCodigo('Pedido no encontrado.', 'NOT_FOUND');
+      return formatearPedido(pedido);
+    },
+
+    crearResena: async (_parent, args, context) => {
+      exigirSesion(context);
+      const datos = validar(esquemaResena, args);
+      if (!enRango(datos.texto, 1, 1000)) {
+        throw errorCodigo('El texto de la reseña es demasiado largo.', 'BAD_USER_INPUT');
+      }
+      const resena = await comentarios.crear({
+        autor: context.usuario?.usuario ?? 'Anónimo',
+        texto: datos.texto,
+        calificacion: datos.puntaje,
+      });
+      return formatearResena(resena);
+    },
+
+    cambiarRol: async (_parent, args, context) => {
+      exigirSesion(context, 'ADMIN');
+      const datos = validar(esquemaCambioRol, args);
+      const usuarioId = Number(datos.usuarioId);
+      if (context.usuario && usuarioId === context.usuario.id) {
+        throw errorCodigo('No podés cambiar tu propio rol.', 'BAD_USER_INPUT');
+      }
+      const rol = datos.rol.toLowerCase() as Rol;
+      const usuario = await usuarios.cambiarRol(usuarioId, rol);
+      if (!usuario) throw errorCodigo('El usuario indicado no existe.', 'NOT_FOUND');
+      return {
+        id: String(usuario.id),
+        usuario: usuario.username,
+        rol: usuario.rol.toUpperCase() as 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE',
+      };
+    },
+
+    probarConexion: async (_parent, args, context) => {
+      exigirSesion(context, 'ADMIN');
+      const datos = validar(esquemaHost, args);
+      try {
+        await lookupDns(datos.host);
+        return true;
+      } catch {
+        return false;
+      }
+    },
   },
 
   Pedido: {
