@@ -48,6 +48,7 @@ export type Mesa = {
 
 export type MesaPedidosArgs = {
   estado?: InputMaybe<EstadoPedido>;
+  paginacion?: InputMaybe<PaginacionInput>;
 };
 
 export type Mutation = {
@@ -100,6 +101,11 @@ export type NuevoPedidoInput = {
   mesaId?: InputMaybe<Scalars['Int']['input']>;
 };
 
+export type PaginacionInput = {
+  first?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+};
+
 export type Pedido = {
   __typename?: 'Pedido';
   creadoEn: Scalars['String']['output'];
@@ -142,6 +148,7 @@ export type QueryPedidoArgs = {
 export type QueryPedidosArgs = {
   estado?: InputMaybe<EstadoPedido>;
   mesaId?: InputMaybe<Scalars['Int']['input']>;
+  paginacion?: InputMaybe<PaginacionInput>;
 };
 
 
@@ -152,12 +159,23 @@ export type QueryProductoArgs = {
 
 export type QueryProductosArgs = {
   filtro?: InputMaybe<FiltroProductos>;
+  paginacion?: InputMaybe<PaginacionInput>;
 };
 
 
 export type QueryReportePorOrigenArgs = {
   desde?: InputMaybe<Scalars['String']['input']>;
   hasta?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryResenasArgs = {
+  paginacion?: InputMaybe<PaginacionInput>;
+};
+
+
+export type QueryUsuariosArgs = {
+  paginacion?: InputMaybe<PaginacionInput>;
 };
 
 export type ReporteOrigen = {
@@ -284,6 +302,7 @@ export type ResolversTypes = ResolversObject<{
   Mesa: ResolverTypeWrapper<Mesa>;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
   NuevoPedidoInput: NuevoPedidoInput;
+  PaginacionInput: PaginacionInput;
   Pedido: ResolverTypeWrapper<Pedido>;
   Producto: ResolverTypeWrapper<Producto>;
   Query: ResolverTypeWrapper<Record<PropertyKey, never>>;
@@ -307,6 +326,7 @@ export type ResolversParentTypes = ResolversObject<{
   Mesa: Mesa;
   Mutation: Record<PropertyKey, never>;
   NuevoPedidoInput: NuevoPedidoInput;
+  PaginacionInput: PaginacionInput;
   Pedido: Pedido;
   Producto: Producto;
   Query: Record<PropertyKey, never>;
@@ -364,8 +384,8 @@ export type QueryResolvers<ContextType = ContextoGraphQL, ParentType extends Res
   producto?: Resolver<Maybe<ResolversTypes['Producto']>, ParentType, ContextType, RequireFields<QueryProductoArgs, 'id'>>;
   productos?: Resolver<Array<ResolversTypes['Producto']>, ParentType, ContextType, Partial<QueryProductosArgs>>;
   reportePorOrigen?: Resolver<Array<ResolversTypes['ReporteOrigen']>, ParentType, ContextType, Partial<QueryReportePorOrigenArgs>>;
-  resenas?: Resolver<Array<ResolversTypes['Resena']>, ParentType, ContextType>;
-  usuarios?: Resolver<Array<ResolversTypes['Usuario']>, ParentType, ContextType>;
+  resenas?: Resolver<Array<ResolversTypes['Resena']>, ParentType, ContextType, Partial<QueryResenasArgs>>;
+  usuarios?: Resolver<Array<ResolversTypes['Usuario']>, ParentType, ContextType, Partial<QueryUsuariosArgs>>;
   yo?: Resolver<Maybe<ResolversTypes['Usuario']>, ParentType, ContextType>;
 }>;
 

@@ -1,6 +1,6 @@
 import * as bcrypt from 'bcryptjs';
 import * as db from '../db';
-import type { Usuario } from '../tipos';
+import type { Rol, Usuario } from '../tipos';
 
 /**
  * Servicio de usuarios.
@@ -71,6 +71,18 @@ export async function actualizar(id: number | string, cambios: Partial<Usuario>)
   const { rows } = await db.query<Usuario>(
     `UPDATE usuarios SET ${campos.join(', ')} WHERE id = $${i} RETURNING *`,
     valores
+  );
+  return rows[0] || null;
+}
+
+/** Cambia solo el rol de un usuario (consulta parametrizada y acotada). */
+export async function cambiarRol(
+  id: number | string,
+  rol: Rol
+): Promise<Usuario | null> {
+  const { rows } = await db.query<Usuario>(
+    'UPDATE usuarios SET rol = $1 WHERE id = $2 RETURNING *',
+    [rol, id]
   );
   return rows[0] || null;
 }

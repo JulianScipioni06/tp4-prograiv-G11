@@ -121,6 +121,25 @@ export async function obtenerConItems(id: Id): Promise<PedidoConItems | null> {
   return { ...pedido, items };
 }
 
+export async function obtenerPedidoGraphQL(id: number): Promise<PedidoConItems | null> {
+  const { rows: pedidos } = await db.query<Pedido>(
+    'SELECT * FROM pedidos WHERE id = $1',
+    [id]
+  );
+  const pedido = pedidos[0];
+  if (!pedido) return null;
+
+  const { rows: items } = await db.query<PedidoItem>(
+    `SELECT pi.*, pr.nombre AS producto_nombre
+       FROM pedido_items pi
+       JOIN productos pr ON pr.id = pi.producto_id
+      WHERE pi.pedido_id = $1`,
+    [id]
+  );
+
+  return { ...pedido, items };
+}
+
 export async function cambiarEstado(id: Id, estado: string): Promise<Pedido | null> {
   const idValido =
     typeof id === 'number'

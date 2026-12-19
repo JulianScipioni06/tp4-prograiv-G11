@@ -12,11 +12,20 @@ import adminRoutes from './routes/admin.routes'; // Dejar solo POST /imagenes aq
 import { endpointTokenCsrf } from './middleware/csrf';
 import { resolvers } from './graphql/resolvers';
 import { crearContexto, ContextoGraphQL } from './graphql/contexto';
-import { formatearError } from './graphql/seguridad';
+import {
+  formatearError,
+  pluginLimiteLogin,
+  reglasDeValidacion,
+} from './graphql/seguridad';
 
-export async function crearApp() {
+export interface OpcionesApp {
+  nodeEnv?: string;
+}
+
+export async function crearApp(opciones: OpcionesApp = {}) {
   const app = express();
-  const esProduccion = process.env.NODE_ENV === 'production';
+  const entorno = opciones.nodeEnv ?? process.env.NODE_ENV;
+  const esProduccion = entorno === 'production';
 
   app.use(
     helmet({
@@ -66,7 +75,12 @@ export async function crearApp() {
     csrfPrevention: true,
     introspection: !esProduccion,
     formatError: formatearError,
-    plugins: esProduccion ? [ApolloServerPluginLandingPageDisabled()] : [],
+    validationRules: reglasDeValidacion(esProduccion),
+    allowBatchedHttpRequests: false,
+    hideSchemaDetailsFromClientErrors: esProduccion,
+    plugins: esProduccion
+      ? [ApolloServerPluginLandingPageDisabled(), pluginLimiteLogin()]
+      : [pluginLimiteLogin()],
   });
 
   await server.start();

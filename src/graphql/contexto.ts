@@ -6,6 +6,14 @@ export interface UsuarioSesion {
   id: number;
   usuario: string;
   rol: 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE';
+  nombre?: string;
+}
+
+interface UsuarioSesionExpress {
+  id: number;
+  username?: string;
+  usuario?: string;
+  rol: string;
 }
 
 export interface ContextoGraphQL {
@@ -26,6 +34,8 @@ const ROLES: Record<string, UsuarioSesion['rol']> = {
 function mapearRol(rol: string): UsuarioSesion['rol'] | null {
   return ROLES[rol] ?? null;
 }
+
+const ROLES = ['ADMIN', 'BARISTA', 'MOZO', 'CLIENTE'] as const;
 
 export async function crearContexto(
   req: Request,
@@ -53,7 +63,11 @@ export async function crearContexto(
   return {
     req,
     res,
-    usuario,
+    usuario: {
+      id: sesion.id,
+      usuario: sesion.usuario ?? sesion.username ?? '',
+      rol: rol ?? 'CLIENTE',
+    },
     loaders: crearLoaders(),
     errorSesion,
   };
