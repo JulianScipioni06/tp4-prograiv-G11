@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+﻿import type { Request, Response } from 'express';
 import { obtenerSesion } from '../middleware/sesion';
 import { crearLoaders, type Loaders } from './loaders';
 
@@ -21,6 +21,18 @@ export interface ContextoGraphQL {
   res: Response;
   usuario: UsuarioSesion | null;
   loaders: Loaders;
+  errorSesion?: unknown;
+}
+
+const ROLES: Record<string, UsuarioSesion['rol']> = {
+  admin: 'ADMIN',
+  barista: 'BARISTA',
+  mozo: 'MOZO',
+  cliente: 'CLIENTE',
+};
+
+function mapearRol(rol: string): UsuarioSesion['rol'] | null {
+  return ROLES[rol] ?? null;
 }
 
 const ROLES = ['ADMIN', 'BARISTA', 'MOZO', 'CLIENTE'] as const;
@@ -29,15 +41,24 @@ export async function crearContexto(
   req: Request,
   res: Response
 ): Promise<ContextoGraphQL> {
-  const sesion =
-    (req as Request & { usuario?: UsuarioSesionExpress }).usuario ??
-    (obtenerSesion(req)?.usuario as UsuarioSesionExpress | undefined);
+  let usuario: UsuarioSesion | null = null;
+  let errorSesion: unknown;
 
-  if (!sesion) {
-    return { req, res, usuario: null, loaders: crearLoaders() };
+  try {
+    const sesion = obtenerSesion(req);
+    if (sesion) {
+      const rol = mapearRol(sesion.usuario.rol);
+      if (rol) {
+        usuario = {
+          id: sesion.usuario.id,
+          usuario: sesion.usuario.username,
+          rol,
+        };
+      }
+    }
+  } catch (error) {
+    errorSesion = error;
   }
-
-  const rol = ROLES.find((valor) => valor === sesion.rol.toUpperCase());
 
   return {
     req,
@@ -48,5 +69,6 @@ export async function crearContexto(
       rol: rol ?? 'CLIENTE',
     },
     loaders: crearLoaders(),
+    errorSesion,
   };
 }
