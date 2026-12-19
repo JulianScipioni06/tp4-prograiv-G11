@@ -17,6 +17,7 @@ RUN npm install --no-audit --no-fund
 
 # Código de la aplicación (TypeScript: lo ejecuta tsx, sin paso de compilación)
 COPY src ./src
+COPY public ./public
 COPY scripts ./scripts
 COPY tests ./tests
 
