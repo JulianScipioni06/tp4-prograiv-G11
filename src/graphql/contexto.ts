@@ -6,6 +6,7 @@ export interface UsuarioSesion {
   id: number;
   usuario: string;
   rol: 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE';
+  nombre?: string | null;
 }
 
 export interface ContextoGraphQL {

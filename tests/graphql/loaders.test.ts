@@ -1,5 +1,5 @@
 ﻿import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { QueryResult } from 'pg';
+import type { QueryResult, QueryResultRow } from 'pg';
 import * as db from '../../src/db';
 import * as loadersMod from '../../src/graphql/loaders';
 import { crearLoaders } from '../../src/graphql/loaders';
@@ -137,7 +137,7 @@ const itemsPedido: PedidoItemRow[] = [
 const queryMock = vi.mocked(db.query);
 const obtenerSesionMock = vi.mocked(obtenerSesion);
 
-function resultado<T>(rows: readonly T[]): QueryResult<T> {
+function resultado<T extends QueryResultRow>(rows: readonly T[]): QueryResult<T> {
   return {
     command: 'SELECT',
     rowCount: rows.length,
@@ -374,7 +374,7 @@ describe('DataLoaders GraphQL', () => {
 
     expect(crearLoadersSpy.mock.results.length).toBeGreaterThanOrEqual(2);
     const instancias = crearLoadersSpy.mock.results
-      .filter((r): r is { type: 'return'; value: unknown } => r.type === 'return')
+      .filter((r) => r.type === 'return')
       .map((r) => r.value);
     expect(instancias.length).toBeGreaterThanOrEqual(2);
     expect(instancias[0]).not.toBe(instancias[1]);
