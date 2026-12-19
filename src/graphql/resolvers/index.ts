@@ -19,6 +19,7 @@ import {
   validarPaginacion,
   verificarLimiteLogin,
 } from '../seguridad';
+import { ErrorValidacion } from '../../validacion';
 import { catalogoResolvers } from './catalogo.resolver';
 import { resenasResolver } from './resenas.resolver';
 
@@ -36,16 +37,29 @@ function paginar<T>(filas: T[], paginacion: unknown): T[] {
   return filas.slice(offset, offset + first);
 }
 
+type EstadoPedidoGql = 'PENDIENTE' | 'EN_PREPARACION' | 'LISTO' | 'ENTREGADO' | 'CANCELADO';
+
+const ESTADOS_GQL: readonly EstadoPedidoGql[] = [
+  'PENDIENTE',
+  'EN_PREPARACION',
+  'LISTO',
+  'ENTREGADO',
+  'CANCELADO',
+];
+
 function estadoServicio(valor?: string | null): string | undefined {
-  if (!valor) return undefined;
-  const mapa: Record<string, string> = {
+  if (valor === null || valor === undefined) return undefined;
+  const mapa: Record<EstadoPedidoGql, string> = {
     PENDIENTE: 'abierto',
     EN_PREPARACION: 'preparando',
     LISTO: 'listo',
     ENTREGADO: 'entregado',
     CANCELADO: 'cancelado',
   };
-  return mapa[valor] ?? valor.toLowerCase();
+  if (!(ESTADOS_GQL as readonly string[]).includes(valor)) {
+    throw errorCodigo('El estado indicado no es válido.', 'BAD_USER_INPUT');
+  }
+  return mapa[valor as EstadoPedidoGql];
 }
 
 function genero(tipo: string | null | undefined): string {
@@ -107,6 +121,17 @@ const esquemaPedido = z.object({
     )
     .min(1)
     .max(30),
+});
+
+const esquemaPedidosArgs = z.object({
+  mesaId: z.number().int().positive('El id de mesa es inválido.').nullable().optional(),
+  estado: z.enum(ESTADOS_GQL).nullable().optional(),
+  paginacion: z.unknown().optional(),
+});
+
+const esquemaCambiarEstadoPedido = z.object({
+  id: z.string().regex(/^[1-9]\d*$/, 'El id debe ser un entero positivo.'),
+  estado: z.enum(ESTADOS_GQL),
 });
 
 const esquemaHost = z.object({
@@ -404,15 +429,20 @@ export const resolvers: Resolvers = {
     },
 
     pedidos: async (_parent, args, context) => {
-      validarPaginacion(args.paginacion);
       exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO');
-      const mesa = args.mesaId === null || args.mesaId === undefined
-        ? undefined
-        : String(args.mesaId);
+      const datos = validar(esquemaPedidosArgs, {
+        mesaId: args.mesaId,
+        estado: args.estado,
+        paginacion: args.paginacion,
+      });
+      validarPaginacion(datos.paginacion);
+      const mesa = datos.mesaId === null || datos.mesaId === undefined ? undefined : String(datos.mesaId);
       const lista = await pedidos.listar(mesa);
-      const estado = estadoServicio(args.estado);
+      const estado = estadoServicio(datos.estado);
       const filtrados = estado ? lista.filter((p) => p.estado === estado) : lista;
-      return paginar(filtrados, args.paginacion).map(formatearPedido);
+      return paginar(filtrados, datos.paginacion).map((p) =>
+        formatearPedido(p as unknown as PedidoDbLike)
+      );
     },
 
     resenas: async (_parent, args, context) => {
@@ -504,11 +534,57 @@ export const resolvers: Resolvers = {
 
     cambiarEstadoPedido: async (_parent, args, context) => {
       exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO');
-      const id = aEntero(args.id);
-      const estado = estadoServicio(args.estado) ?? args.estado.toLowerCase();
-      const pedido = await pedidos.cambiarEstado(id, estado);
+      const datos = validar(esquemaCambiarEstadoPedido, args);
+      const id = Number(datos.id);
+
+      let actual: Awaited<ReturnType<typeof pedidos.obtenerConItems>>;
+      try {
+        actual = await pedidos.obtenerConItems(id);
+      } catch (error) {
+        if (error instanceof ErrorValidacion) {
+          throw errorCodigo('Pedido no encontrado.', 'NOT_FOUND');
+        }
+        throw error;
+      }
+      if (!actual) throw errorCodigo('Pedido no encontrado.', 'NOT_FOUND');
+
+      const estadoActual = mapearEstadoPedido(String(actual.estado));
+      if (estadoActual === datos.estado) {
+        throw errorCodigo('La transición de estado no es válida.', 'BAD_USER_INPUT');
+      }
+
+      const transiciones: Record<EstadoPedidoGql, readonly EstadoPedidoGql[]> = {
+        PENDIENTE: ['EN_PREPARACION', 'CANCELADO'],
+        EN_PREPARACION: ['LISTO'],
+        LISTO: ['ENTREGADO'],
+        ENTREGADO: [],
+        CANCELADO: [],
+      };
+
+      const permitidos = transiciones[estadoActual];
+      if (!permitidos.includes(datos.estado)) {
+        throw errorCodigo('La transición de estado no es válida.', 'BAD_USER_INPUT');
+      }
+
+      const estadoDb = estadoServicio(datos.estado);
+      if (!estadoDb) {
+        throw errorCodigo('El estado indicado no es válido.', 'BAD_USER_INPUT');
+      }
+
+      const actualizado = await pedidos.cambiarEstado(id, estadoDb);
+      if (!actualizado) throw errorCodigo('Pedido no encontrado.', 'NOT_FOUND');
+
+      let pedido: Awaited<ReturnType<typeof pedidos.obtenerConItems>>;
+      try {
+        pedido = await pedidos.obtenerConItems(id);
+      } catch (error) {
+        if (error instanceof ErrorValidacion) {
+          throw errorCodigo('Pedido no encontrado.', 'NOT_FOUND');
+        }
+        throw error;
+      }
       if (!pedido) throw errorCodigo('Pedido no encontrado.', 'NOT_FOUND');
-      return formatearPedido(pedido);
+      return formatearPedido(pedido as unknown as PedidoDbLike);
     },
 
     crearResena: async (_parent, args, context) => {

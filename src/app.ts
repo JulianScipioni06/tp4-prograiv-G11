@@ -77,6 +77,7 @@ export async function crearApp(opciones: OpcionesApp = {}) {
     formatError: formatearError,
     validationRules: reglasDeValidacion(esProduccion),
     allowBatchedHttpRequests: false,
+    hideSchemaDetailsFromClientErrors: esProduccion,
     plugins: esProduccion
       ? [ApolloServerPluginLandingPageDisabled(), pluginLimiteLogin()]
       : [pluginLimiteLogin()],
