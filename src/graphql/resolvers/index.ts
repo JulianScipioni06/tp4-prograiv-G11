@@ -57,11 +57,10 @@ function enRango(texto: string, min: number, max: number): boolean {
 }
 
 function aEntero(valor: string): number {
-  const numero = Number(valor);
-  if (!Number.isInteger(numero) || numero < 1) {
+  if (!/^[1-9]\d*$/.test(valor)) {
     throw errorCodigo('El id debe ser un entero positivo.', 'BAD_USER_INPUT');
   }
-  return numero;
+  return Number(valor);
 }
 
 const esquemaLogin = z.object({
@@ -147,29 +146,82 @@ function formatearResena(resena: {
   };
 }
 
-function formatearPedido(pedido: {
-  id: number;
-  mesa: string | null;
+type PedidoDbItem = {
+  productoId?: number | string;
+  producto_id?: number | string;
+  cantidad: number;
+  subtotal?: number | string;
+  precio_unitario?: number | string;
+};
+
+type PedidoDbLike = {
+  id: number | string;
+  mesa?: string | number | null;
+  mesaId?: number | null;
   estado: string;
   total: number | string;
-  creado_en: Date;
-}) {
-  const estado = pedido.estado.toUpperCase().replace(/ABIERTO/, 'PENDIENTE');
-  return {
-    id: String(pedido.id),
-    mesa: pedido.mesa
-      ? { id: pedido.mesa, numero: Number(pedido.mesa), pedidos: [] as never[] }
-      : null,
-    estado: estado as
-      | 'PENDIENTE'
-      | 'EN_PREPARACION'
-      | 'LISTO'
-      | 'ENTREGADO'
-      | 'CANCELADO',
-    total: Number(pedido.total),
-    creadoEn: pedido.creado_en.toISOString(),
-    items: [] as never[],
+  creado_en?: Date | string;
+  creadoEn?: string;
+  items?: PedidoDbItem[];
+};
+
+function mapearEstadoPedido(estado: string): 'PENDIENTE' | 'EN_PREPARACION' | 'LISTO' | 'ENTREGADO' | 'CANCELADO' {
+  const valor = estado.toUpperCase();
+  const mapa: Record<string, 'PENDIENTE' | 'EN_PREPARACION' | 'LISTO' | 'ENTREGADO' | 'CANCELADO'> = {
+    ABIERTO: 'PENDIENTE',
+    PENDIENTE: 'PENDIENTE',
+    PREPARANDO: 'EN_PREPARACION',
+    EN_PREPARACION: 'EN_PREPARACION',
+    LISTO: 'LISTO',
+    ENTREGADO: 'ENTREGADO',
+    CANCELADO: 'CANCELADO',
   };
+  return mapa[valor] ?? 'PENDIENTE';
+}
+
+function leerMesaIdDesdePedido(pedido: PedidoDbLike): number | null {
+  if (pedido.mesaId === null) return null;
+  if (typeof pedido.mesaId === 'number' && Number.isInteger(pedido.mesaId) && pedido.mesaId > 0) {
+    return pedido.mesaId;
+  }
+  if (typeof pedido.mesa === 'number' && Number.isInteger(pedido.mesa) && pedido.mesa > 0) {
+    return pedido.mesa;
+  }
+  if (typeof pedido.mesa === 'string' && /^[1-9]\d*$/.test(pedido.mesa)) {
+    return Number(pedido.mesa);
+  }
+  return null;
+}
+
+function formatearPedido(pedido: PedidoDbLike): ResolversParentTypes['Pedido'] {
+  const items: ItemPedidoPadre[] = (pedido.items ?? []).map((item) => {
+    const productoIdRaw = item.productoId ?? item.producto_id;
+    const productoId = typeof productoIdRaw === 'string' ? Number(productoIdRaw) : Number(productoIdRaw);
+    const cantidad = Number(item.cantidad);
+    const subtotal =
+      item.subtotal !== undefined
+        ? Number(item.subtotal)
+        : Number(item.precio_unitario ?? 0) * cantidad;
+
+    return {
+      productoId: String(productoId),
+      cantidad,
+      subtotal,
+    };
+  });
+
+  const creadoEnValor = pedido.creadoEn ?? pedido.creado_en ?? new Date().toISOString();
+  const mesaId = leerMesaIdDesdePedido(pedido);
+
+  return comoPedidoParent({
+    id: String(pedido.id),
+    mesaId,
+    mesa: mesaId !== null ? { id: String(mesaId), numero: mesaId, pedidos: [] as never[] } : null,
+    estado: mapearEstadoPedido(String(pedido.estado)),
+    total: Number(pedido.total),
+    creadoEn: new Date(creadoEnValor).toISOString(),
+    items,
+  });
 }
 
 type ItemPedidoPadre = {
@@ -197,6 +249,18 @@ type ItemPedidoParentRuntime = ResolversParentTypes['ItemPedido'] & {
 
 function comoItemPedidoParent(item: ItemPedidoPadre): ResolversParentTypes['ItemPedido'] {
   return item as unknown as ResolversParentTypes['ItemPedido'];
+}
+
+function comoPedidoParent(pedido: {
+  id: string;
+  mesaId: number | null;
+  mesa: { id: string; numero: number; pedidos: never[] } | null;
+  estado: 'PENDIENTE' | 'EN_PREPARACION' | 'LISTO' | 'ENTREGADO' | 'CANCELADO';
+  total: number;
+  creadoEn: string;
+  items: ItemPedidoPadre[];
+}): ResolversParentTypes['Pedido'] {
+  return pedido as unknown as ResolversParentTypes['Pedido'];
 }
 
 function comoMesaParent(mesa: { id: string; numero: number }): ResolversParentTypes['Mesa'] {
@@ -332,10 +396,11 @@ export const resolvers: Resolvers = {
       };
     },
 
-    pedido: async (_parent, args, context) => {
-      exigirSesion(context);
-      const pedido = await pedidos.obtenerConItems(aEntero(args.id));
-      return pedido ? formatearPedido(pedido) : null;
+    pedido: async (_parent, args) => {
+      const id = aEntero(args.id);
+      const pedido = await pedidos.obtenerPedidoGraphQL(id);
+      if (!pedido) return null;
+      return formatearPedido(pedido as unknown as PedidoDbLike);
     },
 
     pedidos: async (_parent, args, context) => {
