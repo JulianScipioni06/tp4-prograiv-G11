@@ -12,7 +12,6 @@ export const resolvers: Resolvers = {
         throw error;
       }
     },
-  },
 
   Pedido: {
     mesa: async (parent, _args, context) => {
