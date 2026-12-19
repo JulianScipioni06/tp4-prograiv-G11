@@ -190,9 +190,9 @@ type PedidoDbLike = {
   items?: PedidoDbItem[];
 };
 
-function mapearEstadoPedido(estado: string): EstadoPedidoGql {
+function mapearEstadoPedido(estado: string): 'PENDIENTE' | 'EN_PREPARACION' | 'LISTO' | 'ENTREGADO' | 'CANCELADO' {
   const valor = estado.toUpperCase();
-  const mapa: Record<string, EstadoPedidoGql> = {
+  const mapa: Record<string, 'PENDIENTE' | 'EN_PREPARACION' | 'LISTO' | 'ENTREGADO' | 'CANCELADO'> = {
     ABIERTO: 'PENDIENTE',
     PENDIENTE: 'PENDIENTE',
     PREPARANDO: 'EN_PREPARACION',
@@ -280,7 +280,7 @@ function comoPedidoParent(pedido: {
   id: string;
   mesaId: number | null;
   mesa: { id: string; numero: number; pedidos: never[] } | null;
-  estado: EstadoPedidoGql;
+  estado: 'PENDIENTE' | 'EN_PREPARACION' | 'LISTO' | 'ENTREGADO' | 'CANCELADO';
   total: number;
   creadoEn: string;
   items: ItemPedidoPadre[];
@@ -421,10 +421,11 @@ export const resolvers: Resolvers = {
       };
     },
 
-    pedido: async (_parent, args, context) => {
-      exigirSesion(context);
-      const pedido = await pedidos.obtenerConItems(aEntero(args.id));
-      return pedido ? formatearPedido(pedido) : null;
+    pedido: async (_parent, args) => {
+      const id = aEntero(args.id);
+      const pedido = await pedidos.obtenerPedidoGraphQL(id);
+      if (!pedido) return null;
+      return formatearPedido(pedido as unknown as PedidoDbLike);
     },
 
     pedidos: async (_parent, args, context) => {
