@@ -55,10 +55,20 @@ export const USUARIOS_INICIALES: UsuarioInicial[] = [
 const NUMEROS_MESA_INICIALES = [1, 2, 3, 4, 5] as const;
 
 async function asegurarSchemaPublico(): Promise<void> {
-  await db.query(`
-    CREATE SCHEMA IF NOT EXISTS public;
-    GRANT USAGE, CREATE ON SCHEMA public TO CURRENT_USER;
-  `);
+  try {
+    await db.query(`
+      CREATE SCHEMA IF NOT EXISTS public;
+      GRANT USAGE, CREATE ON SCHEMA public TO CURRENT_USER;
+    `);
+  } catch (error: unknown) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? (error as { code?: unknown }).code
+        : undefined;
+    if (code !== '42501') {
+      throw error;
+    }
+  }
 }
 
 async function asegurarTablaMesas(): Promise<void> {
