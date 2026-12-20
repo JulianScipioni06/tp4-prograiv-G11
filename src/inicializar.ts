@@ -54,32 +54,6 @@ export const USUARIOS_INICIALES: UsuarioInicial[] = [
 
 const NUMEROS_MESA_INICIALES = [1, 2, 3, 4, 5] as const;
 
-async function asegurarSchemaPublico(): Promise<void> {
-  try {
-    await db.query(`
-      CREATE SCHEMA IF NOT EXISTS public;
-      GRANT USAGE, CREATE ON SCHEMA public TO CURRENT_USER;
-    `);
-  } catch (error: unknown) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? (error as { code?: unknown }).code
-        : undefined;
-    if (code !== '42501') {
-      throw error;
-    }
-  }
-}
-
-async function asegurarTablaMesas(): Promise<void> {
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS mesas (
-      id SERIAL PRIMARY KEY,
-      numero INTEGER NOT NULL UNIQUE
-    )
-  `);
-}
-
 async function sembrarUsuariosIniciales(): Promise<void> {
   for (const usuario of USUARIOS_INICIALES) {
     const hash = await bcrypt.hash(usuario.password, 10);
@@ -122,8 +96,6 @@ async function sembrarMesasIniciales(): Promise<void> {
 }
 
 export async function inicializarBase(): Promise<void> {
-  await asegurarSchemaPublico();
-  await asegurarTablaMesas();
   await sembrarUsuariosIniciales();
   await sembrarCatalogoInicial();
   await sembrarMesasIniciales();
