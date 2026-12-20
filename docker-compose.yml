@@ -62,6 +62,8 @@ services:
       - ./docker-compose.yml:/app/docker-compose.yml:ro
       - ./Dockerfile:/app/Dockerfile:ro
       - ./tsconfig.json:/app/tsconfig.json:ro
+      - ./vitest.config.mts:/app/vitest.config.mts:ro
+      - ./vitest.seguridad.config.mts:/app/vitest.seguridad.config.mts:ro
       - ./uploads:/app/uploads
     networks:
       - red_origen

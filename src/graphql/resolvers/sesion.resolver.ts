@@ -6,6 +6,7 @@ import * as usuariosService from '../../services/usuarios.service';
 import type { Resolvers } from '../generated/types';
 import type { ContextoGraphQL } from '../contexto';
 import type { Rol, Usuario as UsuarioDB } from '../../tipos';
+import { limpiarIntentosLogin } from '../seguridad';
 
 const loginSchema = z
   .object({
@@ -70,6 +71,8 @@ export const sesionResolvers: Resolvers<ContextoGraphQL> = {
           extensions: { code: 'UNAUTHENTICATED' },
         });
       }
+
+      limpiarIntentosLogin(context.req, usuario);
 
       crearSesion(context.req, context.res, {
         id: usuarioDb.id,

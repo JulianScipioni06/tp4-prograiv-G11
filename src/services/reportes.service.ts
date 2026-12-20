@@ -109,13 +109,15 @@ export async function reportePorOrigen(
   const parametros: unknown[] = [];
   let filtro = '';
 
-  if (desde) {
+  if (desde && hasta) {
+    parametros.push(desde, hasta);
+    filtro = ' AND pe.creado_en >= $1 AND pe.creado_en <= $2';
+  } else if (desde) {
     parametros.push(desde);
-    filtro += ` AND pe.creado_en >= $${parametros.length}`;
-  }
-  if (hasta) {
+    filtro = ' AND pe.creado_en >= $1';
+  } else if (hasta) {
     parametros.push(hasta);
-    filtro += ` AND pe.creado_en <= $${parametros.length}`;
+    filtro = ' AND pe.creado_en <= $1';
   }
 
   const sql = `
@@ -125,7 +127,7 @@ export async function reportePorOrigen(
       FROM pedido_items pi
       JOIN productos pr ON pr.id = pi.producto_id
       JOIN pedidos pe ON pe.id = pi.pedido_id
-     WHERE 1 = 1${filtro}
+     WHERE 1 = 1` + filtro + `
      GROUP BY pr.variedad
      ORDER BY unidades DESC`;
 

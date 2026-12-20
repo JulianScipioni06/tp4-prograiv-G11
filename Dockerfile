@@ -20,6 +20,8 @@ COPY src ./src
 COPY public ./public
 COPY scripts ./scripts
 COPY tests ./tests
+COPY vitest.seguridad.config.mts ./
+COPY vitest.config.mts vitest.seguridad.config.mts ./
 
 # Archivos de infraestructura: el checklist de seguridad los revisa también
 # (configuración de Docker, mínimos privilegios en la base de datos).
