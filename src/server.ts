@@ -1,4 +1,4 @@
-import app from './app';
+import { crearApp } from './app';
 import config from './config';
 import { inicializarBase } from './inicializar';
 
@@ -9,6 +9,8 @@ export async function arrancar(): Promise<void> {
   } catch (err) {
     console.error('[origen] no se pudieron cargar los datos iniciales:', (err as Error).message);
   }
+
+  const app = await crearApp();
 
   app.listen(config.port, () => {
     // Puerto publicado en el host (docker-compose.yml). Fuera de Docker el

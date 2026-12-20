@@ -50,5 +50,11 @@ CREATE TABLE IF NOT EXISTS comentarios (
     creado_en    TIMESTAMPTZ DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS mesas (
+    id     SERIAL PRIMARY KEY,
+    numero INTEGER NOT NULL UNIQUE
+);
+
+
 CREATE INDEX IF NOT EXISTS idx_pedidos_mesa ON pedidos(mesa);
 CREATE INDEX IF NOT EXISTS idx_items_pedido ON pedido_items(pedido_id);

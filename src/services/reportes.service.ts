@@ -95,6 +95,46 @@ export async function ventasPorVariedad(variedad: string): Promise<VentaPorVarie
   return rows;
 }
 
+export interface ReporteOrigen {
+  origen: string;
+  unidades: Numerico;
+  facturado: Numerico;
+}
+
+/** Ventas agrupadas por origen, con rango de fechas opcional y SQL parametrizado. */
+export async function reportePorOrigen(
+  desde?: Date,
+  hasta?: Date
+): Promise<ReporteOrigen[]> {
+  const parametros: unknown[] = [];
+  let filtro = '';
+
+  if (desde && hasta) {
+    parametros.push(desde, hasta);
+    filtro = ' AND pe.creado_en >= $1 AND pe.creado_en <= $2';
+  } else if (desde) {
+    parametros.push(desde);
+    filtro = ' AND pe.creado_en >= $1';
+  } else if (hasta) {
+    parametros.push(hasta);
+    filtro = ' AND pe.creado_en <= $1';
+  }
+
+  const sql = `
+    SELECT COALESCE(pr.variedad, 'Sin origen') AS origen,
+           SUM(pi.cantidad) AS unidades,
+           SUM(pi.cantidad * pi.precio_unitario) AS facturado
+      FROM pedido_items pi
+      JOIN productos pr ON pr.id = pi.producto_id
+      JOIN pedidos pe ON pe.id = pi.pedido_id
+     WHERE 1 = 1` + filtro + `
+     GROUP BY pr.variedad
+     ORDER BY unidades DESC`;
+
+  const { rows } = await db.query<ReporteOrigen>(sql, parametros);
+  return rows;
+}
+
 /** Ticket promedio por pedido. */
 export async function ticketPromedio(): Promise<{ promedio: Numerico }> {
   const { rows } = await db.query<{ promedio: Numerico }>(
