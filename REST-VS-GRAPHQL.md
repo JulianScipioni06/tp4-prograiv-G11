@@ -24,9 +24,9 @@ La subida de imágenes del panel se dejó como la única ruta REST (`POST /api/a
 
 ## Cantidad de peticiones de la pantalla de pedidos
 
-Pendiente de medir con las DevTools (pestaña Network).
+Medición tomada en DevTools (pestaña **Network**, filtro `Fetch/XHR`, con caché desactivada) al cargar la pantalla de pedidos. La versión REST del TP4 ya no está activa en esta rama, por lo que su fila queda como referencia sin medición en vivo.
 
 | | Peticiones | Datos transferidos | Tiempo total |
 |---|---|---|---|
-| Antes (REST) | (completar) | (completar) | (completar) |
-| Después (GraphQL) | (completar) | (completar) | (completar) |
+| Antes (REST) | No medida en vivo | — | — |
+| Después (GraphQL) | 6 (de 24 totales) | 16.7 kB (13.0 kB recursos) | 1.35 s |

@@ -34,3 +34,24 @@
 - **Qué estaba mal o era inseguro:** Confiar en el fallo de `node --test` sobre archivos `.ts` como señal de regresión o incluir cambios de ruido en archivos compartidos (`package-lock.json` con 8.122 inserciones o ajustes en `src/app.ts`, `src/server.ts`, `tests/helpers.ts`) sin revisión explícita.
 - **Cómo se detectó (con qué test o en qué revisión):** Ejecución de `docker compose exec app node --test ...` (7 fallos por `ERR_MODULE_NOT_FOUND`), `npx vitest run` (7 suites TAP marcadas como sin suite en Vitest) y revisión del `diff` contra `origin/master`.
 - **Cómo se corrigió:** Se dejó asentado que el chequeo válido en este entorno es `npx tsc --noEmit` + `vitest run` para GraphQL/F4, y se revisó manualmente el `diff` de archivos compartidos antes del `push` a `feat/f4-crear-pedido`.
+
+## Entrada 6 — Especificación de seguridad GraphQL (fallas 25 a 28) y ambigüedad con `VUL-25..28`
+* **Qué se le pidió al agente:** Crear la especificación en OpenSpec (`openspec/changes/seguridad-graphql-25-28/`) para migrar los controles del TP4 a `/graphql` e incorporar las fallas 25 a 28 (introspección/Sandbox en producción, límite de alias, rate limit por intento de login, profundidad máxima 6, costo/complejidad y paginación).
+* **Qué devolvió:** Generó `proposal.md`, `design.md`, `tasks.md` y `specs/seguridad-graphql/spec.md` con criterios `CA-1` a `CA-15`, y además dejó constancia de que en `Informe-Vulnerabilidades.md` los IDs `VUL-25..28` correspondían a otras fallas del TP4.
+* **Qué estaba mal o era inseguro:** El borrador inicial incluía suposiciones no verificadas sobre el código `extensions.code` de los errores de transporte de Apollo (CSRF y batching) y erratas menores de idioma en la documentación.
+* **Cómo se detectó (con qué test o en qué revisión):** En la revisión de los artefactos de OpenSpec antes de aprobar la spec y al contrastar con la documentación oficial de Apollo Server 4.
+* **Cómo se corrigió:** Se ajustó la spec para no inventar códigos internos en errores de transporte de Apollo (exigiendo HTTP 400 y ausencia de stack), se implementó la regla propia de introspección con `FORBIDDEN` (`CA-6`) y se corrigieron las erratas antes de pasar a TDD.
+
+## Entrada 7 — Fugas del esquema en mensajes de error y autorización por campo (fallas 30 y 31)
+* **Qué se le pidió al agente:** Implementar y verificar con tests las fallas 29 a 32 (`tests/seguridad-graphql-fallas-29-32.test.ts`), cubriendo autorización en campos anidados (`Mesa.pedidos`) y ocultamiento de sugerencias (*"Did you mean...?"*) en producción.
+* **Qué devolvió:** Agregó la verificación de rol en `Mesa.pedidos` con `exigirSesion(context, 'ADMIN', 'BARISTA', 'MOZO')` y tests `CA-16` a `CA-19`.
+* **Qué estaba mal o era inseguro:** Sin `hideSchemaDetailsFromClientErrors: esProduccion` en `src/app.ts`, Apollo Server 4 seguía devolviendo sugerencias de nombres de campos en producción (por ejemplo `Did you mean "id"?` al pedir `{ yo { idd } }`), permitiendo enumerar el esquema aun con la introspección desactivada.
+* **Cómo se detectó (con qué test o en qué revisión):** El test `CA-18` (`tests/seguridad-graphql-fallas-29-32.test.ts`) falló en rojo al verificar que en producción el error no sugiriera el nombre correcto del campo.
+* **Cómo se corrigió:** Se agregó `hideSchemaDetailsFromClientErrors: esProduccion` en `src/app.ts`, dejando `CA-18` (sin sugerencias en producción) y `CA-19` (sugerencias activas en desarrollo) en verde.
+
+## Entrada 8 — Atajos con `page.route` en tests E2E de Playwright que ocultaban bugs reales
+* **Qué se le pidió al agente:** Crear `tests/e2e/pedidos.e2e.spec.ts` para probar el flujo real de cliente (`/`) y barista (`/barra.html`) contra `http://localhost:8080`.
+* **Qué devolvió:** Los 2 tests pasaron en verde, pero interceptando peticiones con `page.route`: en el test 1 borraba al vuelo el campo `descripcion` de la query `Productos`, y en el test 2 servía `public/barra.html` y `public/js/barra.js` desde el disco local con `fs.readFileSync`.
+* **Qué estaba mal o era inseguro:** Los mocks ocultaban dos fallas reales de la app: `src/public/js/app.js` pedía un campo `descripcion` inexistente en `type Producto`, y `src/app.ts` solo servía `src/public` dejando `/barra.html` y `/js/barra.js` con `404` en Docker.
+* **Cómo se detectó (con qué test o en qué revisión):** En la revisión manual del código generado en `tests/e2e/pedidos.e2e.spec.ts` y verificando las respuestas HTTP reales con `Invoke-WebRequest http://localhost:8080/barra.html`.
+* **Cómo se corrigió:** Se quitó `descripcion` de `QUERY_PRODUCTOS` en `src/public/js/app.js`, se agregó `app.use(express.static(path.join(__dirname, '..', 'public')))` en `src/app.ts` y se eliminaron los tres bloques `page.route` del spec de Playwright. Luego ambos endpoints respondieron `200` y `npm run test:e2e` pasó `2/2` contra el servidor real.
