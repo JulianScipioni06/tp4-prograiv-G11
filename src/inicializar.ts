@@ -54,6 +54,13 @@ export const USUARIOS_INICIALES: UsuarioInicial[] = [
 
 const NUMEROS_MESA_INICIALES = [1, 2, 3, 4, 5] as const;
 
+async function asegurarSchemaPublico(): Promise<void> {
+  await db.query(`
+    CREATE SCHEMA IF NOT EXISTS public;
+    GRANT USAGE, CREATE ON SCHEMA public TO CURRENT_USER;
+  `);
+}
+
 async function asegurarTablaMesas(): Promise<void> {
   await db.query(`
     CREATE TABLE IF NOT EXISTS mesas (
@@ -105,6 +112,7 @@ async function sembrarMesasIniciales(): Promise<void> {
 }
 
 export async function inicializarBase(): Promise<void> {
+  await asegurarSchemaPublico();
   await asegurarTablaMesas();
   await sembrarUsuariosIniciales();
   await sembrarCatalogoInicial();
