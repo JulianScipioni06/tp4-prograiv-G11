@@ -328,8 +328,8 @@ describe('Catálogo GraphQL', () => {
     expect(res.body.data?.producto).toBeNull();
 
     const { sql, parametros } = llamadaSql();
-    expect(sql.toLocaleLowerCase('es')).toContain('where id = $1');
-    expect(String(parametros[0])).toBe('999999');
+    expect(sql.toLocaleLowerCase('es')).toContain('where id = any($1::int[])');
+    expect(String((parametros[0] as number[])[0])).toBe('999999');
   });
 
   it('CA-4: producto(id: "abc") devuelve BAD_USER_INPUT y no consulta la base', async () => {
