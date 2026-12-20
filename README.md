@@ -3,7 +3,7 @@
 Migración de la API REST de **Cafetería Origen** a **GraphQL** con Apollo Server 4, Express, TypeScript estricto y PostgreSQL, conservando las 24 correcciones de seguridad del TP4 y sumando las protecciones propias de GraphQL (fallas 25 a 32).
 
 * **Herramienta SDD elegida:** **OpenSpec** (`openspec/changes/`)
-* **Video (3–5 min):** *(pegar link de YouTube / Drive aquí)*
+* **Video (3–5 min):** (https://drive.google.com/file/d/1zAqFsZBn4gA4FlwcHp6jCRXu_w9Xvrh7/view?usp=drive_link)
 
 ---
 
