@@ -54,6 +54,7 @@ export async function crearApp(opciones: OpcionesApp = {}) {
 
   // Sitio web estático
   app.use(express.static(path.join(__dirname, 'public')));
+  app.use(express.static(path.join(__dirname, '..', 'public')));
 
   // --- Endpoints REST que se conservan --------------------------------------
   app.get('/api/salud', (_req, res) => {

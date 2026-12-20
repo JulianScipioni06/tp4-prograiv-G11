@@ -10,7 +10,6 @@ const QUERY_PRODUCTOS = `query Productos($filtro: FiltroProductos) {
     tamanio
     variedad { nombre descripcion }
     precio
-    descripcion
   }
 }`;
 
@@ -140,7 +139,7 @@ function renderProductos(productos) {
     if (p.tamano) tags.appendChild(crearEl('span', 'tag', p.tamano));
     card.appendChild(tags);
 
-    card.appendChild(crearEl('p', 'product-desc', p.descripcion || ''));
+    card.appendChild(crearEl('p', 'product-desc', p?.variedad?.descripcion || ''));
 
     const btn = crearEl('button', 'btn btn-ghost btn-agregar', 'Agregar');
     btn.type = 'button';
